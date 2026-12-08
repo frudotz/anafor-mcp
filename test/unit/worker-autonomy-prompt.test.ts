@@ -10,13 +10,13 @@ describe('işçi otonomi ilkesi (iş emri sınırları)', () => {
     [
       'tr',
       'onay beklemeden yap',
-      'Ağ gerektiren bir adımı önce dene',
+      'Ağ gerektiren bir adımı yalnız projenin kendi komutlarıyla',
       'ağ veya gizli bilgi gerektiren adımları',
     ],
     [
       'en',
       'without waiting for approval',
-      'Try a step that needs network access first',
+      "Try a step that needs network access only through the project's own commands",
       'report steps that need network access or secrets',
     ],
   ] as const)('%s', (language, proceed, network, oldRule) => {
@@ -39,6 +39,16 @@ describe('işçi otonomi ilkesi (iş emri sınırları)', () => {
         expect(prompt).toContain(network);
         expect(prompt).toContain('blockers');
         expect(prompt).not.toContain(oldRule);
+        // Yetki dışı VEYA ciddi riskli: ikisi ayrı ayrı durdurma nedenidir (ADR-0024).
+        expect(prompt).toContain(
+          language === 'tr'
+            ? 'yetkinin dışında kalan ya da ciddi risk taşıyan her işlemden önce dur'
+            : 'beyond the authority you were given or carries serious risk',
+        );
+        // Ağ denemesi curl/wget yasağını başka araçla aşmaya izin vermez.
+        expect(prompt).toContain(
+          language === 'tr' ? 'geçici HTTP istemcisi yazma' : 'ad-hoc HTTP clients',
+        );
       }
       // Başlık ve sınırlar iş emrinde tek kez yer alır (önceden iki kez ekleniyordu).
       for (const role of ['implementation', 'test', 'review', 'analysis'] as const) {

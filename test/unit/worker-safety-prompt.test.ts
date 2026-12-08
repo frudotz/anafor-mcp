@@ -8,13 +8,13 @@ describe('işçi güvenlik kuralları', () => {
       'tr',
       'İŞÇİ GÜVENLİK KURALLARI (zorunlu)',
       'curl veya wget',
-      'yetkin dışında kalan ya da onay isteyen bir işlemde dur ve bildir',
+      'yetkinin dışında kalan, ciddi risk taşıyan ya da onay isteyen bir işlemde dur ve bildir',
     ],
     [
       'en',
       'WORKER SAFETY RULES (required)',
       'Do not run curl or wget',
-      'stop and report if an operation is beyond your authority or requires approval',
+      'stop and report if an operation is beyond your authority, carries serious risk or requires approval',
     ],
   ] as const)('%s diliyle kuralları ekler', (language, heading, curlRule, approvalRule) => {
     setLang(language);

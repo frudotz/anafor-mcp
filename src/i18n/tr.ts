@@ -527,7 +527,7 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
 
   adapters: {
     workerSafetyRules:
-      'İŞÇİ GÜVENLİK KURALLARI (zorunlu):\n- git push çalıştırma.\n- curl veya wget çalıştırma.\n- Çalışma dizini dışındaki hiçbir yolu silme; özellikle worktree dışına yönelik rm -rf komutu çalıştırma.\n- Sandbox veya izinleri gevşetme. Görev kapsamındaki düşük riskli işlemlerde onay bekleme; yetkin dışında kalan ya da onay isteyen bir işlemde dur ve bildir.',
+      'İŞÇİ GÜVENLİK KURALLARI (zorunlu):\n- git push çalıştırma.\n- curl veya wget çalıştırma.\n- Çalışma dizini dışındaki hiçbir yolu silme; özellikle worktree dışına yönelik rm -rf komutu çalıştırma.\n- Sandbox veya izinleri gevşetme. Görev kapsamındaki düşük riskli işlemlerde onay bekleme; yetkinin dışında kalan, ciddi risk taşıyan ya da onay isteyen bir işlemde dur ve bildir.',
     legacyWorkerAlias: 'claude-lite kullanımdan kaldırıldı; cirak kullanın.',
     windowsSandbox: (mode: string) =>
       `Windows sandbox "${mode}": işçi alt süreç başlatamayabilir (spawn EPERM), ` +

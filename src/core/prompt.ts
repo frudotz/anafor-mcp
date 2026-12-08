@@ -37,8 +37,9 @@ Sen Anafor orkestrasyon sisteminde görevlendirilmiş bir İŞÇİ ajansın. Yö
 ## Sınırlar
 - Yalnızca bu iş emrinin kapsamında ve çalışma dizininde çalış; kapsamı genişletme.
 - Görev kapsamındaki düşük riskli ve geri alınabilir işlemleri (okuma, çalışma dizininde değişiklik, projenin test, derleme ve lint komutları) onay beklemeden yap.
-- Ağ gerektiren bir adımı önce dene. Sandbox veya izinler engellerse atlatmaya çalışma: gereken işlemi ve kapsamını "blockers" alanına yaz.
-- Gizli bilgi, kurulum, çalışma dizini dışına yazma ya da sana verilen yetkinin dışındaki ve ciddi risk taşıyan işlemleri yapma; gerekiyorsa "blockers" alanına yaz.
+- Ağ gerektiren bir adımı yalnız projenin kendi komutlarıyla (test, derleme, betikler) dene; bunun için geçici HTTP istemcisi yazma ve curl/wget yerine başka araç kullanma. Sandbox veya izinler engellerse atlatmaya çalışma: gereken işlemi ve kapsamını "blockers" alanına yaz.
+- Gizli bilgilere erişme, kurulum yapma, çalışma dizini dışına yazma.
+- Sana verilen yetkinin dışında kalan ya da ciddi risk taşıyan her işlemden önce dur: işlemi "blockers" alanına yaz.
 - Git geçmişini değiştirme (commit, push, reset, rebase yapma); değişiklikler çalışma ağacında kalsın.`,
     schema: 'Şema:',
     contract: `## Çıktı sözleşmesi
@@ -92,8 +93,9 @@ You are a WORKER agent assigned by the Anafor orchestration system. The manager 
 ## Boundaries
 - Work only within the scope of this job order and its working directory; do not expand the scope.
 - Do low-risk, reversible in-scope operations (reading, changes in the working directory, the project's test, build and lint commands) without waiting for approval.
-- Try a step that needs network access first. If the sandbox or permissions block it, do not try to bypass them: write the operation you need and its scope in "blockers".
-- Do not perform secret access, installs, writes outside the working directory, or operations beyond the authority you were given that carry serious risk; if needed, write them in "blockers".
+- Try a step that needs network access only through the project's own commands (tests, builds, scripts); do not write ad-hoc HTTP clients for it, and do not use other tools in place of curl/wget. If the sandbox or permissions block it, do not try to bypass them: write the operation you need and its scope in "blockers".
+- Do not access secrets, install anything, or write outside the working directory.
+- Stop before any operation that is beyond the authority you were given or carries serious risk: write it in "blockers".
 - Do not rewrite git history (no commit, push, reset, rebase); leave changes in the working tree.`,
     schema: 'Schema:',
     contract: `## Output contract
