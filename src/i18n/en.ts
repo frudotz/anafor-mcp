@@ -174,6 +174,7 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
       `Claude limit ${percent}%. Before starting large or lengthy work, briefly warn the user about the remaining limit and ask for confirmation; if the user agrees, continue normally. No warning is needed for small tasks.`,
   },
   permissions: {
+    badDays: '--days must be a non-negative number (0 = all history).',
     workersNone: 'No recorded jobs.',
     workersHeader:
       'Interruptions and provider rejection classes per worker (#110, observe; classes may overlap):',

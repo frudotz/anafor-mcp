@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { observeJob, recordObservation } from '../governance/authz-observe.js';
+import { recordJobObservation } from '../governance/authz-observe.js';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AdapterRegistry } from '../adapters/registry.js';
@@ -107,7 +107,7 @@ export async function runJob(
     tryTransition(() => store.transitionJob(job.id, to, { error, endedAt: nowIso() }));
     settleTask(store, job.taskId);
     const done = store.mustGetJob(job.id);
-    recordObservation(store.paths.root, observeJob(done)); // #110 A0, yalnız kayıt
+    recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt
     return done;
   };
 
@@ -375,7 +375,15 @@ ${r.stderr ?? ''}`,
     });
     return fail(m().service.protectedTampered(tampered));
   }
-  if (streamError || !outcome) throw streamError;
+  if (streamError || !outcome) {
+    // #110 A0: akış hatası da gözlenir (iş durumu çağıran tarafından güncellenir).
+    recordJobObservation(store.paths.root, {
+      ...store.mustGetJob(job.id),
+      state: 'failed',
+      error: String((streamError as Error | undefined)?.message ?? streamError),
+    });
+    throw streamError;
+  }
 
   if (outcome.sessionRef) {
     store.patchJob(job.id, { sessionRef: outcome.sessionRef });
@@ -473,6 +481,8 @@ ${r.stderr ?? ''}`,
           }
           if (next) {
             settleTask(store, job.taskId);
+            // #110 A0: devredilen iş de kesinti olarak gözlenir (kota/oran sınırı).
+            recordJobObservation(store.paths.root, store.mustGetJob(job.id));
             await runJob(store, next.id, adapters, opts);
             return store.mustGetJob(job.id);
           }
@@ -551,7 +561,7 @@ ${r.stderr ?? ''}`,
   });
   settleTask(store, job.taskId);
   const done = store.mustGetJob(job.id);
-  recordObservation(store.paths.root, observeJob(done)); // #110 A0, yalnız kayıt
+  recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt
   return done;
 
   /** İş tek başına çalıştıysa (aynı hesapta başka iş yoksa) pencere farkını maliyet olarak kaydet. */
@@ -581,7 +591,9 @@ ${r.stderr ?? ''}`,
     store.appendEvent(job.id, 'error', `invalid_output: ${error}`);
     store.transitionJob(job.id, 'invalid_output', { error, endedAt: nowIso() });
     settleTask(store, job.taskId);
-    return store.mustGetJob(job.id);
+    const done = store.mustGetJob(job.id);
+    recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt
+    return done;
   }
 }
 

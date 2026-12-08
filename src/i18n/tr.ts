@@ -172,6 +172,7 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
       `Claude limiti %${percent}. Büyük veya uzun bir işe başlamadan önce kullanıcıyı kalan limit konusunda kısaca uyar ve onayını iste; kullanıcı onaylarsa normal şekilde devam et. Küçük işler için uyarıya gerek yok.`,
   },
   permissions: {
+    badDays: '--days negatif olmayan bir sayı olmalı (0 = tüm geçmiş).',
     workersNone: 'Kayıtlı iş yok.',
     workersHeader:
       'İşçi başına kesinti ve sağlayıcı reddi sınıfları (#110, gözlem; sınıflar çakışabilir):',
