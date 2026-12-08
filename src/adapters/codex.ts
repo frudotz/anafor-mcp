@@ -474,6 +474,16 @@ export class CodexAdapter implements WorkerAdapter {
     return result;
   }
 
+  runtimeConfig(): Record<string, string> {
+    return {
+      windows_sandbox:
+        this.platform === 'win32'
+          ? (this.windowsSandbox ?? readCodexWindowsSandbox() ?? 'default')
+          : 'n/a',
+      user_config: this.userConfig,
+    };
+  }
+
   get configuredWindowsSandbox(): CodexWindowsSandbox | undefined {
     return this.windowsSandbox;
   }

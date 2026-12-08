@@ -135,7 +135,7 @@ describe('Store', () => {
       [2, 'message'],
       [3, 'command'],
     ]);
-    expect(evs[0]!.summary).toMatch(/^anafor \S+ metrics=1$/);
+    expect(evs[0]!.summary).toMatch(/^anafor \S+ metrics=1 os=\S+$/);
     expect(store.listEvents(job.id, 2)).toHaveLength(1);
   });
 

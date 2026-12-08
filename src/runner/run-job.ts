@@ -117,6 +117,19 @@ export async function runJob(
 
   const adapter = adapters.get(job.worker);
   if (!adapter) return fail(`Bilinmeyen işçi: ${job.worker}`);
+  // Ölçüm boyutları (#110, #122): çalışma yapılandırması. Kayıt hatası işi etkilemez.
+  try {
+    const rc = { sandbox: adapter.capabilities().sandbox, ...(adapter.runtimeConfig?.() ?? {}) };
+    store.appendEvent(
+      job.id,
+      'runtime_config',
+      Object.entries(rc)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(' '),
+    );
+  } catch {
+    // yalnız ölçüm
+  }
 
   // Korunan durum (#110): işten ÖNCE de denetlenir. Temel kayıtla uyuşmayan (ör. önceki bir işten
   // sonra arka planda değiştirilmiş) yetki ve ayar dosyalarıyla iş başlatılmaz.

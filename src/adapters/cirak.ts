@@ -326,6 +326,10 @@ export class CirakAdapter implements WorkerAdapter {
     return { available: true, version: v.stdout.trim(), authOk: true };
   }
 
+  runtimeConfig(): Record<string, string> {
+    return { user_config: this.userConfig };
+  }
+
   capabilities(): WorkerCapabilities {
     return {
       roles: ['implementation', 'review', 'analysis', 'test'],

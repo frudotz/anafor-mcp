@@ -6,7 +6,7 @@
 
 `anafor permissions --workers [--days N] [--json]` (#110, gözlem) işçi başına iş, tamamlanan ve kesintiye uğrayan iş sayılarını ve kesintilerin sağlayıcı reddi sınıflarını gösterir: `sandbox`, `approval`, `network`, `mcp`, `permission`, `rate-limit`, `tool-missing`, `task`, `other`. Sınıflar sonuçtaki engel, eksik gereksinim, test ve hata metinlerinden çıkarılır ve çakışabilir. Özet düzyazısı yanlış pozitif ürettiği için kullanılmaz. Bitmemiş ve iptal edilen işler sayılmaz. Sonuç üretmeden biten işler (`failed`, `timed_out`, `invalid_output`, `failed_over`) kesinti sayılır. **M3**, bitmiş işler içinde yetki, sandbox ya da ağ nedenli (`sandbox`, `approval`, `network`, `mcp`, `permission`) kesintiye uğramayanların oranıdır. Görev, araç eksikliği ve kota kesintileri M3'ü düşürmez; bunlar tamamlanma oranında görünür. Sınıflar işçinin kendi çıktısından çıkarıldığı için yalnız gözlem amaçlıdır. Her iş bitince `.anafor/audit/authorizations.jsonl` dosyasına bir gözlem satırı yazılır (`mode: observe`). Bu yalnız kayıttır; hiçbir kararı değiştirmez.
 
-`anafor metrics [--cohort historical|current|all] [--json]` (#110, #122) üç sağlayıcı (Codex, cirak, Antigravity) için aynı ölçütleri gösterir. Her ölçüt ayrı bir başarı kriteridir; biri diğerinin yerine geçmez:
+`anafor metrics [--cohort historical|current|all] [--by role|difficulty|model|os|config] [--json]` (#110, #122) üç sağlayıcı (Codex, cirak, Antigravity) için aynı ölçütleri gösterir. Her ölçüt ayrı bir başarı kriteridir; biri diğerinin yerine geçmez:
 
 - **Tamamlanma:** işçi sonucunun `completed` olduğu bitmiş işlerin oranı. Genel görev tamamlama ölçüsüdür ve M3'ten bağımsızdır.
 - **Kabul** (`approved`, `merged`) ve **düzeltme isteği** (`changes_requested`): yönetici incelemesinden gelen kalite sinyalleri. Yalnız incelenmiş işler üzerinden hesaplanır; incelemeyi bekleyen işler paydaya girmez.
@@ -16,6 +16,21 @@
 - **Süre ve token:** medyan değerler. **Müdahale:** yönetici müdahalesi (`intervene_start`), aynı görevde ondan önceki 24 saat içinde biten son işe yazılır ve 10 iş başına verilir. Görevsiz müdahaleler bir işe yazılamaz. Yönetici devralma işleri (`director`) sağlayıcı olmadığı için raporda yer almaz.
 
 **Kohort:** bu sürümden itibaren her iş oluşturulurken bir `runtime` olayı (`anafor <sürüm> metrics=1`) yazılır. Bu olayı olan işler `current`, olmayanlar `historical` kohorttadır. Böylece geçmiş verisi ile yeni sürüm altındaki işler, başlatılamadan biten işler dahil, ayrı raporlanır.
+
+**Boyutlar (`--by`):** sonuçlar işçi başına ve seçilen boyuta göre gruplanır: `role` (görev türü), `difficulty` (görevin inceleme düzeyi `lightweight`, `standard`, `deep`; yöneticinin görev açarken verdiği değerlendirme), `model` (işe atanan model; yoksa `default`), `os` (işin oluşturulduğu işletim sistemi) ve `config` (çalışma yapılandırması: sandbox kipi, Codex Windows sandbox ayarı, kullanıcı ayarı yalıtımı). İşletim sistemi `runtime` olayına, yapılandırma iş başında yazılan `runtime_config` olayına kaydedilir; kimlik bilgisi ya da yol içermez.
+
+**Kesinti kaynakları:** kesintiye uğrayan her iş tek bir kaynağa atanır. Öncelik sırası:
+
+1. `sandbox`: ham akışta kurtarılmamış sandbox ya da dosya izni reddi;
+2. `authorization`: onay ya da MCP reddi;
+3. `environment`: ağ hatası, worktree kurulumu ya da başlatma hatası, eksik araç;
+4. `quota`: kota nedeniyle devir;
+5. `timeout`: zaman aşımı;
+6. `adapter`: geçersiz çıktı ya da sonuçsuz işçi çıkışı (Anafor adaptörü veya sağlayıcı CLI sorunu);
+7. `model`: ortam, sandbox ve adaptör sinyali olmadan sonuçla biten başarısızlık (model ya da görevin kendisi);
+8. `unknown`: sınıflandırılamayan.
+
+Ham akışı olmayan işlerde işçinin beyan ettiği sınıflar sinyal yerine kullanılır. `model` kaynağı modelin yetersizliğini kanıtlamaz; görevin zorluğunu da içerir. Ölçüm gerçek kullanımda sürekli toplanır, böylece yönlendirme kararları zamanla benchmark dışındaki işlere de dayanabilir. Küçük örneklemler (ör. sağlayıcı başına 10 görev) kesin sıralama değil, ilk doğrulamadır.
 
 Anafor, frontier yapay zekâ modelleri için bir orkestrasyon MCP sunucusudur: yönetici ajan işi planlar, işçilere dağıtır, sonucu inceler ve kabul eder. Hangi modelin hangi rolü üstleneceği yapılandırılabilir. Yönetici kod dosyalarını kendisi düzenlemez; bu kural bir hook ile uygulanır.
 

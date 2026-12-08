@@ -13,7 +13,7 @@ kullanım:
                           ortam, proje ve işçi kontrolü (--json: yapay zekâ ajanları için)
   anafor permissions [--workers] [--days N] [--json]
                           izin retlerini ve dar allow önerilerini gösterir
-  anafor metrics [--cohort historical|current|all] [--json]
+  anafor metrics [--cohort historical|current|all] [--by DIM] [--json]
                           sağlayıcılar arası işçi metrikleri (tamamlanma, kalite, M3, süre, token)
   anafor update [--check] son sürümü indirir, SHA256 doğrular, kurar ve plugin'i yeniler
   anafor mcp [dizin]      MCP sunucusunu stdio üzerinde başlatır
@@ -174,6 +174,8 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
       `Claude limiti %${percent}. Büyük veya uzun bir işe başlamadan önce kullanıcıyı kalan limit konusunda kısaca uyar ve onayını iste; kullanıcı onaylarsa normal şekilde devam et. Küçük işler için uyarıya gerek yok.`,
   },
   metrics: {
+    badBy: '--by role, difficulty, model, os ya da config olmalı.',
+    sources: 'kesinti kaynakları',
     none: 'Ölçülecek bitmiş iş yok.',
     badCohort: '--cohort historical, current ya da all olmalı.',
     header: (c: string) =>

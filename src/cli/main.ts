@@ -29,7 +29,12 @@ import { runLoopCommand } from './loop-cmd.js';
 import { recoverEnabled, recoverTrigger } from '../loop/recover.js';
 import { healthSignals, loopStatusText, statusLine, statuslineWorkers } from './health.js';
 import { collectWorkerAuthz } from '../governance/authz-observe.js';
-import { aggregate, collectJobMetrics } from '../metrics/worker-metrics.js';
+import {
+  aggregate,
+  collectJobMetrics,
+  DIMENSIONS,
+  type Dimension,
+} from '../metrics/worker-metrics.js';
 import { formatMetrics } from './metrics-cmd.js';
 import {
   collectPermissionReport,
@@ -264,9 +269,15 @@ switch (cmd) {
       process.exitCode = 2;
       break;
     }
+    const by = flag('by') as Dimension | undefined;
+    if (by !== undefined && !DIMENSIONS.includes(by)) {
+      console.error(m().metrics.badBy);
+      process.exitCode = 2;
+      break;
+    }
     const store = new Store(projectRoot());
     try {
-      const rows = aggregate(collectJobMetrics(store), cohort);
+      const rows = aggregate(collectJobMetrics(store), cohort, by);
       if (rest.includes('--json')) console.log(JSON.stringify(rows, null, 2));
       else formatMetrics(rows).forEach((line) => console.log(line));
     } finally {

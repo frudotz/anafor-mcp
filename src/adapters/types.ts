@@ -82,4 +82,9 @@ export interface WorkerAdapter {
   capabilities(): WorkerCapabilities;
   start(job: JobSpec, ctx: JobContext): RunHandle;
   resume?(job: JobSpec, ctx: JobContext): RunHandle;
+  /**
+   * Ölçüm için çalışma yapılandırması (#110, #122): sandbox kipi, kullanıcı ayarı yalıtımı gibi
+   * sağlayıcıya özgü, gizli olmayan değerler. Kimlik bilgisi ya da yol içermez.
+   */
+  runtimeConfig?(): Record<string, string>;
 }
