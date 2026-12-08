@@ -176,7 +176,10 @@ describe('Codex Windows sandbox (F16)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'anafor-invalid-config-'));
     try {
       writeFileSync(join(dir, 'schema.json'), '{"type":"object"}');
-      const claudeArgs = new CirakAdapter({ userConfig: 'unexpected' as never }).args({
+      const claudeArgs = new CirakAdapter({
+        userConfig: 'unexpected' as never,
+        hookEntry: '/h.js',
+      }).args({
         ...job,
         outputSchemaPath: join(dir, 'schema.json'),
         workdir: dir,
@@ -343,11 +346,12 @@ describe('Codex Windows sandbox (F16)', () => {
         sandbox: 'workspace-write' as const,
         timeoutMs: 1,
       };
-      expect(new CirakAdapter().args(job)).toContain('--disable-slash-commands');
+      const iso = new CirakAdapter({ hookEntry: '/h.js' });
+      expect(iso.args(job)).toContain('--disable-slash-commands');
       expect(new CirakAdapter({ userConfig: 'inherit' }).args(job)).not.toContain(
         '--disable-slash-commands',
       );
-      expect(new CirakAdapter().args(job)).toContain('--strict-mcp-config');
+      expect(iso.args(job)).toContain('--strict-mcp-config');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

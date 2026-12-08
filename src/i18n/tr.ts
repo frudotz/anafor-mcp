@@ -457,6 +457,8 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
     directWrite: `ANAFOR eklenti kapısı: skill/MCP dosyalarına doğrudan yazılamaz. ${GUIDE}`,
     acceptRisk:
       'ANAFOR eklenti kapısı: CAUTION riskini yalnızca kullanıcı onaylayabilir. Bulguları kullanıcıya gösterin; onaylarsa komutu kendi terminalinde çalıştırsın.',
+    anaforState:
+      "ANAFOR işçi koruması: işçi Anafor'un yetki ve durum dosyalarını (.anafor/) değiştiremez, yetki komutu çalıştıramaz. Gereken yetkiyi sonuç raporunun blockers alanında belirtin.",
     installCmd: (what: string) =>
       `ANAFOR eklenti kapısı: '${what}' doğrudan kullanılamaz. ${GUIDE}`,
   },

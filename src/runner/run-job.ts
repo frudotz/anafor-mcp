@@ -238,7 +238,16 @@ ${r.stderr ?? ''}`,
     effort: resolveEffort(config.token_profile, job.role, config.workers[job.worker]?.effort),
   };
   // ANAFOR_WORKER: işçi süreci (ör. cirak) yönetici hook'larına takılmasın.
-  const ctx = { artifactsDir, env: { ...(opts.env ?? process.env), ANAFOR_WORKER: '1' } };
+  // ANAFOR_GUARD_ROOT: işçi korumasının proje kökü başlatmada sabitlenir; işçinin yazabildiği
+  // dizinlerden (worktree) kök veya ayar okunmaz (#114 incelemesi).
+  const ctx = {
+    artifactsDir,
+    env: {
+      ...(opts.env ?? process.env),
+      ANAFOR_WORKER: '1',
+      ANAFOR_GUARD_ROOT: store.paths.root,
+    },
+  };
 
   // Kapasite ölçümü (F20): işten önceki limit gözlemi.
   const account = limitAccount(job.worker);

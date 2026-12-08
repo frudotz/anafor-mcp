@@ -455,6 +455,7 @@ export function runPreToolUse(
   input: PreToolUseInput,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
+  // Hızlı yol entry.ts'de aynı koşulu uygular; değiştirirseniz orayı da güncelleyin.
   if (env.ANAFOR_WORKER === '1') return ''; // işçi süreci: yönetici kuralı uygulanmaz
   const resolved = resolveProjectRoot(env, input.cwd ?? process.cwd());
   if (!resolved.initialized) return ''; // Anafor projesi değil

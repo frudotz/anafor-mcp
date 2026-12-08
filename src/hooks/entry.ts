@@ -14,6 +14,13 @@ export async function runHook(
 ): Promise<string> {
   const input = JSON.parse(raw || '{}') as Record<string, unknown>;
   const cwd = (input.cwd as string | undefined) ?? process.cwd();
+  // İşçi koruması (#107): yalnız işçi oturumlarına `--settings` ile verilir. Ön süzgeçten
+  // geçmeyen çağrılarda ayar ve eklenti modülleri hiç yüklenmez.
+  if (event === 'worker-guard') {
+    const { workerGuardRelevant } = await import('./worker-guard-filter.js');
+    if (!workerGuardRelevant(input)) return '';
+    return (await import('./worker-guard.js')).runWorkerGuard(input, env);
+  }
   // Yönetici hook'ları işçi sürecinde uygulanmaz (director ve session-start ile aynı kural).
   if ((event === 'pre-tool-use' || event === 'session-start') && env.ANAFOR_WORKER === '1')
     return '';
@@ -46,5 +53,15 @@ export async function runHookProcess(event: string): Promise<void> {
     if (out) process.stdout.write(out);
   } catch (e) {
     process.stderr.write(`[anafor hook] ${(e as Error).message}\n`);
+    // İşçi koruması bir güvenlik kapısıdır: hata durumunda reddeder (fail-closed).
+    if (event === 'worker-guard') process.stdout.write(WORKER_GUARD_ERROR_DENY);
   }
 }
+
+const WORKER_GUARD_ERROR_DENY = JSON.stringify({
+  hookSpecificOutput: {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: 'Anafor worker guard error; the call was blocked (fail-closed).',
+  },
+});

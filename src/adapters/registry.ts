@@ -40,6 +40,7 @@ export function defaultAdapters(
         maxConcurrency: cirak.max_concurrency,
         allowedTools: cirak.allowed_tools,
         userConfig: cirak.user_config,
+        plugins: cirak.plugins,
       }),
     ),
     new GeminiAdapter(
