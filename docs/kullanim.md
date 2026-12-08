@@ -191,8 +191,9 @@ Uzun işleri beklemek için Claude Code'da Bash `run_in_background` kullanarak `
 
 Anafor her Codex işine `-c approval_policy="never"` verir (#110 A1). Headless `codex exec` onay soramaz ve varsayılanı zaten budur; açıkça verilmesi, `user_config: inherit` ile kullanıcının `on-request` gibi bir ayarının işlerde sessiz retlere yol açmasını önler. Sandbox sınırını gevşetmez: komutlar yine sandbox içinde çalışır, sandbox'ın engellediği işlem yine reddedilir. `--dangerously-bypass-approvals-and-sandbox` kullanılmaz.
 
-- **Geri alma:** `workers.codex.explicit_approval: false`; o zaman kullanıcı ayarındaki onay politikası geçerli olur.
-- **Kayıt:** `runtime_config` olayında `approval=never` ya da `approval=user`; `anafor metrics --by config` ikisini ayırır.
+- **Geri alma:** `workers.codex.explicit_approval: false`. O zaman `user_config: inherit` ile kullanıcı ayarındaki onay politikası, `isolate` ile Codex'in kendi varsayılanı geçerli olur.
+- **Ortam yoklaması:** Anafor'un Windows'taki araç yoklaması da aynı bayrakla çalışır.
+- **Kayıt:** `runtime_config` olayında `approval=never`, `approval=user` (geri alınmış, inherit) ya da `approval=default` (geri alınmış, isolate); `anafor metrics --by config` ikisini ayırır.
 
 ### İşe özgü ağ izni
 

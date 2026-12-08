@@ -189,8 +189,9 @@ For long waits, start `anafor job wait <id>` with Claude Code Bash `run_in_backg
 
 Anafor passes `-c approval_policy="never"` to every Codex job (#110 A1). Headless `codex exec` cannot ask for approval and this is already its default; passing it explicitly stops a user setting such as `on-request` under `user_config: inherit` from causing silent denials in jobs. It does not loosen the sandbox: commands still run inside it, and an operation the sandbox blocks is still denied. `--dangerously-bypass-approvals-and-sandbox` is never used.
 
-- **Rollback:** `workers.codex.explicit_approval: false`; the approval policy from the user config then applies.
-- **Record:** `approval=never` or `approval=user` in the `runtime_config` event; `anafor metrics --by config` separates them.
+- **Rollback:** `workers.codex.explicit_approval: false`. Then the approval policy from the user config applies under `user_config: inherit`, and Codex's own default under `isolate`.
+- **Environment probe:** Anafor's tool probe on Windows runs with the same flag.
+- **Record:** `approval=never`, `approval=user` (rolled back, inherit) or `approval=default` (rolled back, isolate) in the `runtime_config` event; `anafor metrics --by config` separates them.
 
 ### Per-job network access
 

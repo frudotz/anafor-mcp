@@ -434,6 +434,7 @@ export class CodexAdapter implements WorkerAdapter {
         ? ['--ignore-user-config', ...this.isolationArgs(process.env, workdir)]
         : []),
       ...this.sandboxArgs(),
+      ...this.approvalArgs(),
       '-',
     ];
     let result: EnvironmentProbe = {
@@ -489,7 +490,12 @@ export class CodexAdapter implements WorkerAdapter {
           ? (this.windowsSandbox ?? cfg.windowsSandbox ?? 'default')
           : 'n/a',
       user_config: this.userConfig,
-      approval: this.explicitApproval ? 'never' : 'user',
+      // Geri alındığında isolate modunda kullanıcı ayarı okunmaz: Codex'in kendi varsayılanı geçerli.
+      approval: this.explicitApproval
+        ? 'never'
+        : this.userConfig === 'inherit'
+          ? 'user'
+          : 'default',
     };
   }
 

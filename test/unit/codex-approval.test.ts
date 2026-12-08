@@ -28,10 +28,17 @@ describe('Codex onay politikası', () => {
     }
   });
   it('geri alma anahtarı', () => {
+    expect(
+      new CodexAdapter({
+        platform: 'linux',
+        explicitApproval: false,
+        userConfig: 'inherit',
+      }).runtimeConfig({ model: null, env: {} }).approval,
+    ).toBe('user');
     const codex = new CodexAdapter({ platform: 'linux', explicitApproval: false });
     expect(codex.startArgs(spec(), ctx)).not.toContain(FLAG);
     expect(codex.resumeArgs(spec({ resumeSessionRef: 's' }), ctx)).not.toContain(FLAG);
-    expect(codex.runtimeConfig({ model: null, env: {} }).approval).toBe('user');
+    expect(codex.runtimeConfig({ model: null, env: {} }).approval).toBe('default');
   });
   it('tehlikeli atlatma bayrağı hiçbir durumda yok', () => {
     const args = new CodexAdapter({ platform: 'linux' }).startArgs(spec(), ctx).join(' ');
