@@ -16,6 +16,8 @@ export interface WorkerCapabilities {
   structuredOutput: 'native' | 'prompted';
   resume: boolean;
   sandbox: 'native' | 'none';
+  /** İşe özgü ağ izni denetimi (#105); yoksa işçi `network` isteğini uygulayamaz. */
+  network?: 'per-job';
   writesFiles: boolean;
   costTier: 'low' | 'medium' | 'high';
   maxConcurrency: number;
@@ -32,6 +34,8 @@ export interface JobSpec {
   outputSchemaPath: string;
   workdir: string;
   sandbox: 'read-only' | 'workspace-write';
+  /** İşe özgü ağ izni (#105); yalnız `workspace-write` sandbox'ında uygulanır. */
+  network?: boolean | undefined;
   timeoutMs: number;
   resumeSessionRef?: string | undefined;
   /** Akıl yürütme düzeyi (token profili, F22); desteklemeyen işçi yok sayar. */

@@ -214,6 +214,7 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
         refs: z.array(z.string()).optional(),
         new_session: z.boolean().optional().describe(f.newSession),
         target_job_id: z.string().optional().describe(f.targetJobId),
+        network: z.boolean().optional().describe(f.network),
       },
     },
     (a) =>
@@ -226,7 +227,11 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
           model: a.model,
           workspace: a.workspace,
           timeoutS: a.timeout_s,
-          inputs: { ...(a.files ? { files: a.files } : {}), ...(a.refs ? { refs: a.refs } : {}) },
+          inputs: {
+            ...(a.files ? { files: a.files } : {}),
+            ...(a.refs ? { refs: a.refs } : {}),
+            ...(a.network ? { network: true } : {}),
+          },
           newSession: a.new_session,
           targetJobId: a.target_job_id,
         }),

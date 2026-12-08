@@ -267,7 +267,17 @@ ${r.stderr ?? ''}`,
       /* optional discovery must not fail a job */
     }
   }
+  // İşe özgü ağ izni (#105): istenmiş ve BU işçide, BU çalışma alanında uygulanabiliyorsa açık.
+  // Devir, düzeltme ve otomatik devam işleri girdiyi devralır; karar her iş için ayrı kaydedilir.
+  const networkRequested = job.inputs.network === true;
+  const networkApplied =
+    networkRequested &&
+    adapter.capabilities().network === 'per-job' &&
+    job.workspaceMode !== 'readonly';
+  if (networkRequested)
+    store.appendEvent(job.id, 'network', networkApplied ? 'enabled' : 'requested-not-applied');
   const prompt = compilePrompt(task, job, {
+    ...(networkApplied ? { network: true } : {}),
     ...(resumed ? { resumed } : {}),
     ...(memory ? { memory } : {}),
     ...(job.inputs.findings ? { findings: job.inputs.findings } : {}),
@@ -287,6 +297,7 @@ ${r.stderr ?? ''}`,
     workdir: job.workdir,
     sandbox:
       job.workspaceMode === 'readonly' ? ('read-only' as const) : ('workspace-write' as const),
+    network: networkApplied,
     timeoutMs: job.timeoutS * 1000,
     resumeSessionRef: job.sessionRef ?? undefined,
     effort: resolveEffort(config.token_profile, job.role, config.workers[job.worker]?.effort),

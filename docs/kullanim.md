@@ -187,6 +187,17 @@ Uzun işleri beklemek için Claude Code'da Bash `run_in_background` kullanarak `
 | Temizle | `workspace_cleanup` |
 | Durum | `/anafor:status` |
 
+### İşe özgü ağ izni
+
+Yönetici, ağ gerektiren bir iş için `job_dispatch` çağrısına `network: true` ekler (#105). Karar her iş için, iş çalışırken `network` olayına yazılır: `enabled` ya da `requested-not-applied`. Devir, düzeltme ve otomatik devam işleri isteği devralır; karar o işin işçisine ve çalışma alanına göre yeniden verilir ve kaydedilir. İş emrindeki ağ kuralı yalnız ağ gerçekten açıksa eklenir.
+
+- **Codex:** ağ varsayılan olarak kapalıdır. Yazılabilir çalışma alanında (`shared`, `worktree`) karar her zaman açıkça verilir (`sandbox_workspace_write.network_access=true` ya da `false`); böylece `user_config: inherit` ile kullanıcının kendi `network_access` ayarı örtük olarak işlemez. Oturum devamında da korunur. Windows'ta elevated sandbox altında doğrulandı: kapalıyken `EACCES`, açıkken `HTTP 200`.
+- **cirak ve Antigravity:** Anafor bu işçilerin ağ erişimini denetlemez; ağ durumu kendi sandbox'larına ve izinli araçlarına bağlıdır. Windows'ta cirak'ın OS sandbox'ı yoktur ve izinli araçları (ör. `npm`, `npx`, `node`) ağa erişebilir; Antigravity'nin OS sandbox'ı yoktur. `network: true` isteği bu işçilerde uygulanmaz ve `job_dispatch` uyarı döndürür.
+- **Salt okunur çalışma alanı:** istek uygulanmaz; `job_dispatch` uyarı döndürür.
+- **İş emri:** ağ açıkken işçiye ek bir kural eklenir: iş emrinin gerektirdiği ağ işlemlerini denemesi, engellenirse `blockers` alanına yazması, depo içeriğini, gizli bilgileri ya da kimlik bilgilerini dış servislere göndermemesi ve iş emri istemedikçe kurulum yapmaması.
+
+Windows sandbox'ında ağ engeli `EACCES` olarak görünür; bu nedenle `anafor metrics` bunu `sandbox` sınıfında sayar.
+
 ### İş durumları
 
 `queued → starting → running → validating → needs_review → approved → merged`
