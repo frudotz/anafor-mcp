@@ -17,18 +17,21 @@
 
 **Cohort:** from this version on, a `runtime` event (`anafor <version> metrics=1`) is written when every job is created. Jobs with this event are in the `current` cohort, jobs without it in `historical`. This keeps historical data apart from jobs run under the new version, including jobs that ended before they could start.
 
-**Dimensions (`--by`):** results are grouped per worker and by the chosen dimension: `role` (task type), `difficulty` (the task review level `lightweight`, `standard`, `deep`; the manager's own assessment when creating the task), `model` (the model assigned to the job, or `default`), `os` (the operating system the job was created on) and `config` (the run configuration: sandbox mode, the Codex Windows sandbox setting, user config isolation). The operating system is recorded in the `runtime` event, the configuration in a `runtime_config` event written when the job starts; neither contains credentials or paths.
+**Dimensions (`--by`):** results are grouped per worker and by the chosen dimension: `role` (task type), `difficulty` (the task review level `lightweight`, `standard`, `deep`; the manager's own assessment when creating the task; it defaults to `standard` when not given, so it is a rough proxy), `model` (the model effective in the job: assigned to the job, from the worker setting or from the Codex user config; for older jobs only the assigned model, or `default`), `os` (the operating system the job was created on) and `config` (the run configuration: sandbox mode, structured output mode, the Codex Windows sandbox setting, user config isolation). The operating system is recorded in the `runtime` event, the configuration in a `runtime_config` event written when the job starts; neither contains credentials or paths.
 
 **Interruption sources:** every interrupted job is assigned to one source. Precedence:
 
-1. `sandbox`: an unrecovered sandbox or file-permission rejection in the raw stream;
-2. `authorization`: an approval or MCP denial;
-3. `environment`: a network error, a worktree setup or launch failure, a missing tool;
+1. `sandbox`: an unrecovered sandbox or file-permission rejection in the raw stream, or Anafor's OS sandbox requirement refusal;
+2. `authorization`: an approval or MCP denial, or Anafor's protected permission file refusal;
+3. `environment`: a network error, worktree setup, launch failure, a runner that could not start or died, a missing tool;
 4. `quota`: a failover because of quota;
 5. `timeout`: a timeout;
-6. `adapter`: invalid output, or a worker exit without a result (an Anafor adapter or provider CLI problem);
-7. `model`: a failure that ended with a result and without environment, sandbox or adapter signals (the model or the task itself);
-8. `unknown`: unclassified.
+6. `adapter`: a worker exit without a result, or invalid output from a provider that enforces the schema itself (`native`) (an Anafor adapter or provider CLI problem);
+7. `output`: output that does not match the schema from a provider that does not enforce it (`prompted`) (mostly model behaviour);
+8. `model`: a failure that ended with a result and without environment, sandbox or adapter signals (the model or the task itself);
+9. `unknown`: unclassified.
+
+For jobs that Anafor itself refuses or interrupts, the source comes from a `failure_source` event written at that moment; it does not depend on the message text or language. For older jobs without this event, the message text is used as a fallback.
 
 For jobs without a raw stream, the classes declared by the worker are used instead of signals. The `model` source does not prove that the model is at fault; it also covers task difficulty. Measurement is collected continuously during real use, so routing decisions can rest over time on jobs outside benchmarks too. Small samples (for example 10 tasks per provider) are a first validation, not a definitive ranking.
 

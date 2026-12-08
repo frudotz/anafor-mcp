@@ -17,18 +17,21 @@
 
 **Kohort:** bu sürümden itibaren her iş oluşturulurken bir `runtime` olayı (`anafor <sürüm> metrics=1`) yazılır. Bu olayı olan işler `current`, olmayanlar `historical` kohorttadır. Böylece geçmiş verisi ile yeni sürüm altındaki işler, başlatılamadan biten işler dahil, ayrı raporlanır.
 
-**Boyutlar (`--by`):** sonuçlar işçi başına ve seçilen boyuta göre gruplanır: `role` (görev türü), `difficulty` (görevin inceleme düzeyi `lightweight`, `standard`, `deep`; yöneticinin görev açarken verdiği değerlendirme), `model` (işe atanan model; yoksa `default`), `os` (işin oluşturulduğu işletim sistemi) ve `config` (çalışma yapılandırması: sandbox kipi, Codex Windows sandbox ayarı, kullanıcı ayarı yalıtımı). İşletim sistemi `runtime` olayına, yapılandırma iş başında yazılan `runtime_config` olayına kaydedilir; kimlik bilgisi ya da yol içermez.
+**Boyutlar (`--by`):** sonuçlar işçi başına ve seçilen boyuta göre gruplanır: `role` (görev türü), `difficulty` (görevin inceleme düzeyi `lightweight`, `standard`, `deep`; yöneticinin görev açarken verdiği değerlendirme; verilmezse `standard` olduğu için kaba bir yaklaşımdır), `model` (işte etkili olan model: işe atanan, işçi ayarındaki ya da Codex kullanıcı ayarından gelen; eski işlerde yalnız işe atanan, yoksa `default`), `os` (işin oluşturulduğu işletim sistemi) ve `config` (çalışma yapılandırması: sandbox kipi, yapılandırılmış çıktı kipi, Codex Windows sandbox ayarı, kullanıcı ayarı yalıtımı). İşletim sistemi `runtime` olayına, yapılandırma iş başında yazılan `runtime_config` olayına kaydedilir; kimlik bilgisi ya da yol içermez.
 
 **Kesinti kaynakları:** kesintiye uğrayan her iş tek bir kaynağa atanır. Öncelik sırası:
 
-1. `sandbox`: ham akışta kurtarılmamış sandbox ya da dosya izni reddi;
-2. `authorization`: onay ya da MCP reddi;
-3. `environment`: ağ hatası, worktree kurulumu ya da başlatma hatası, eksik araç;
+1. `sandbox`: ham akışta kurtarılmamış sandbox ya da dosya izni reddi, ya da Anafor'un OS sandbox zorunluluğu reddi;
+2. `authorization`: onay ya da MCP reddi, ya da Anafor'un korunan yetki dosyası reddi;
+3. `environment`: ağ hatası, worktree kurulumu, başlatma hatası, başlatılamayan ya da ölen runner, eksik araç;
 4. `quota`: kota nedeniyle devir;
 5. `timeout`: zaman aşımı;
-6. `adapter`: geçersiz çıktı ya da sonuçsuz işçi çıkışı (Anafor adaptörü veya sağlayıcı CLI sorunu);
-7. `model`: ortam, sandbox ve adaptör sinyali olmadan sonuçla biten başarısızlık (model ya da görevin kendisi);
-8. `unknown`: sınıflandırılamayan.
+6. `adapter`: sonuçsuz işçi çıkışı ya da şemayı işçinin kendisi zorladığı (`native`) sağlayıcıda geçersiz çıktı (Anafor adaptörü veya sağlayıcı CLI sorunu);
+7. `output`: şemayı işçinin zorlamadığı (`prompted`) sağlayıcıda şema dışı çıktı (çoğunlukla model davranışı);
+8. `model`: ortam, sandbox ve adaptör sinyali olmadan sonuçla biten başarısızlık (model ya da görevin kendisi);
+9. `unknown`: sınıflandırılamayan.
+
+Anafor'un kendi reddettiği ya da yarıda kestiği işlerde kaynak, kesinti anında yazılan `failure_source` olayından alınır; ileti metnine ve dile bağlı değildir. Bu olaydan önceki eski işlerde ileti metni yedek olarak kullanılır.
 
 Ham akışı olmayan işlerde işçinin beyan ettiği sınıflar sinyal yerine kullanılır. `model` kaynağı modelin yetersizliğini kanıtlamaz; görevin zorluğunu da içerir. Ölçüm gerçek kullanımda sürekli toplanır, böylece yönlendirme kararları zamanla benchmark dışındaki işlere de dayanabilir. Küçük örneklemler (ör. sağlayıcı başına 10 görev) kesin sıralama değil, ilk doğrulamadır.
 
