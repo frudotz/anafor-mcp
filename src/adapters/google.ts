@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -224,7 +224,7 @@ export class GeminiAdapter implements WorkerAdapter {
  * taraf modeller (Claude, GPT) ek koşullar doğrulanana kadar kapsam dışı.
  */
 export function isAllowedAgyModel(model: string): boolean {
-  return /^gemini-[a-z0-9.-]+$/i.test(model);
+  return /^gemini-[a-z0-9.-]+$/.test(model);
 }
 
 /**
@@ -233,25 +233,51 @@ export function isAllowedAgyModel(model: string): boolean {
  */
 export const DEFAULT_AGY_MODEL = 'gemini-4-neon-medium';
 
-const modelCache = new Map<string, string[] | null>();
-/** Resmi `agy models` listesi (sekmeyle ayrılmış kimlik + ad). Okunamazsa null. Süreç başına önbellekli. */
-export function agyModels(bin: string): string[] | null {
-  if (modelCache.has(bin)) return modelCache.get(bin)!;
-  const r = spawnSync(bin, ['models'], {
-    encoding: 'utf8',
-    windowsHide: true,
-    shell: isWindowsShim(bin),
-    timeout: 30_000,
+const modelCache = new Map<string, { at: number; list: string[] }>();
+const MODEL_CACHE_MS = 10 * 60_000;
+
+/**
+ * Resmi `agy models` listesi (sekmeyle ayrılmış kimlik + ad). Okunamazsa null. Yalnız başarılı
+ * sonuç 10 dakika önbelleğe alınır; başarısızlık önbelleğe alınmaz. Engellemeyen alt süreç, 10 sn sınır.
+ */
+export async function agyModels(bin: string): Promise<string[] | null> {
+  const hit = modelCache.get(bin);
+  if (hit && Date.now() - hit.at < MODEL_CACHE_MS) return hit.list;
+  const out = await new Promise<string | null>((resolve) => {
+    let buf = '';
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(bin, ['models'], { windowsHide: true, shell: isWindowsShim(bin) });
+    } catch {
+      resolve(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve(null);
+    }, 10_000);
+    child.stdout?.on('data', (d: Buffer) => (buf += d.toString('utf8')));
+    child.on('error', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 ? buf : null);
+    });
   });
-  const list =
-    r.error || r.status !== 0
-      ? null
-      : r.stdout
-          .split(/\r?\n/)
-          .map((l) => l.split('\t')[0]!.trim())
-          .filter((id) => /^[a-z0-9][a-z0-9.-]*$/i.test(id));
-  modelCache.set(bin, list);
+  if (out === null) return null;
+  const list = out
+    .split(/\r?\n/)
+    .map((l) => l.split('\t')[0]!.trim())
+    .filter((id) => /^[a-z0-9][a-z0-9.-]*$/i.test(id));
+  modelCache.set(bin, { at: Date.now(), list });
   return list;
+}
+
+/** Önbellekteki son başarılı liste (eşzamanlı denetim için; yoksa null). */
+export function cachedAgyModels(bin: string): string[] | null {
+  return modelCache.get(bin)?.list ?? null;
 }
 
 /**
@@ -279,12 +305,12 @@ export class AntigravityAdapter implements WorkerAdapter {
 
   async detect(): Promise<WorkerAvailability> {
     if (!this.opts.enabled) return { available: false, reason: m().adapters.agyDisabled };
-    if (this.opts.model && !isAllowedAgyModel(this.opts.model))
+    if (this.opts.model !== undefined && !isAllowedAgyModel(this.opts.model))
       return { available: false, reason: m().adapters.agyModelNotAllowed(this.opts.model) };
     const v = version(this.bin);
     if (!v) return { available: false, reason: m().adapters.agyMissing };
     const model = this.opts.model ?? DEFAULT_AGY_MODEL;
-    const models = agyModels(this.bin);
+    const models = await agyModels(this.bin);
     if (models && !models.includes(model))
       return { available: false, reason: m().adapters.agyModelUnknown(model) };
     return { available: true, version: v, authOk: true };
@@ -317,6 +343,9 @@ export class AntigravityAdapter implements WorkerAdapter {
     writeFileSync(schemaFile, JSON.stringify(raw));
     const model = job.model ?? this.opts.model ?? DEFAULT_AGY_MODEL;
     if (!isAllowedAgyModel(model)) throw new Error(m().adapters.agyModelNotAllowed(model));
+    // Liste biliniyorsa (detect sonrası önbellek) yönetici seçimi de listeye göre doğrulanır.
+    const known = cachedAgyModels(this.bin);
+    if (known && !known.includes(model)) throw new Error(m().adapters.agyModelUnknown(model));
     const commands =
       job.sandbox === 'read-only' ? [] : [...new Set(this.opts.allowedCommands ?? [])];
     const prompt = commands.length

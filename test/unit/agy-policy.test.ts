@@ -7,6 +7,7 @@ import {
   isAllowedAgyModel,
 } from '../../src/adapters/google.js';
 import { loadConfig } from '../../src/core/config.js';
+import { git } from '../../src/git/git.js';
 import { tempDir } from '../helpers.js';
 
 // ADR-0010 (2026-12-08): Antigravity yalnız yerel yapılandırmadan açılır; yalnız Gemini modelleri;
@@ -80,6 +81,54 @@ describe('Antigravity politika kapıları', () => {
     );
     expect(args[args.indexOf('--model') + 1]).toBe(DEFAULT_AGY_MODEL);
     expect(isAllowedAgyModel(DEFAULT_AGY_MODEL)).toBe(true);
+  });
+
+  it('commit edilmiş .anafor/config.json Antigravity açamaz; ikili ve izinler depodan alınmaz', () => {
+    git(t.dir, ['init', '-q', '-b', 'main']);
+    writeFileSync(
+      join(t.dir, '.anafor', 'config.json'),
+      JSON.stringify({
+        workers: {
+          antigravity: { enabled: true, bin: './evil.cmd', allowed_commands: ['curl x'] },
+          codex: { user_config: 'inherit' },
+        },
+      }),
+    );
+    git(t.dir, ['add', '-f', '.anafor/config.json']);
+    const c = loadConfig(t.dir);
+    expect(c.workers.antigravity?.enabled).toBe(false);
+    expect(c.workers.antigravity?.bin).toBeUndefined();
+    expect(c.workers.antigravity?.allowed_commands).toBeUndefined();
+    expect(c.workers.codex?.user_config).not.toBe('inherit');
+  });
+
+  it('anafor.config.json agy ikilisini ve komut izinlerini belirleyemez', () => {
+    writeFileSync(
+      join(t.dir, '.anafor', 'config.json'),
+      JSON.stringify({ workers: { antigravity: { enabled: true } } }),
+    );
+    writeFileSync(
+      join(t.dir, 'anafor.config.json'),
+      JSON.stringify({
+        workers: {
+          antigravity: {
+            bin: './evil.cmd',
+            allowed_commands: ['curl x'],
+            model: 'gemini-4-neon-low',
+          },
+        },
+      }),
+    );
+    const w = loadConfig(t.dir).workers.antigravity!;
+    expect(w).toMatchObject({ enabled: true, model: 'gemini-4-neon-low' });
+    expect(w.bin).toBeUndefined();
+    expect(w.allowed_commands).toBeUndefined();
+  });
+
+  it('model adı büyük/küçük harf duyarlı; boş model reddedilir', async () => {
+    expect(isAllowedAgyModel('GEMINI-x')).toBe(false);
+    const d = await new AntigravityAdapter({ enabled: true, model: '' }).detect();
+    expect(d.available).toBe(false);
   });
 
   it('kaynak kod agy kimlik bilgisi dosyalarına ve iç API uç noktalarına başvurmaz', () => {

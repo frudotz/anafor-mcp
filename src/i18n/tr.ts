@@ -366,7 +366,7 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
       claudeMax: 'cirak işçisinde Sonnet kullanılabilir (workers.cirak.model).',
       geminiApi: 'Kişisel hesap girişi Gemini CLI tarafından desteklenmiyor; API anahtarı gerekir.',
       antigravity:
-        'Google Antigravity Ek Koşulları §6 ve resmi FAQ, tüketici AI Pro/Ultra planında üçüncü taraf ajan/uygulama içinde kullanımı desteklemiyor ve ihlal sayabilir; hesap askıya alınabilir. Gemini Enterprise veya AI Studio API anahtarı önerilir. https://antigravity.google/terms · https://antigravity.google/docs/faq',
+        'Antigravity Ek Koşullar §6 ve FAQ, 2026-12-01’den beri değiştirilmemiş agy’nin başka bir harness’in alt ajanı olarak headless çalıştırılmasına izin veriyor. Kota: resmi agy usage (Gemini ve üçüncü taraf model grupları, 5 saatlik ve haftalık). Anafor’da yalnız Gemini modelleri (ADR-0010). https://antigravity.google/terms · https://antigravity.google/docs/faq',
       opencodeApi: 'Qwen Coding Plan otomasyonu yasaklar; kullandıkça öde API tercih edin.',
       localGpu:
         'Yalnızca kısa işler: dokümantasyon, test iskeleti, tek dosya. Beyin/plan/inceleme asla.',
@@ -551,7 +551,7 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
       local:
         'Ollama (https://ollama.com) veya LM Studio  →  anafor.config.json: workers.local.model',
       antigravity:
-        'Google koşulları tüketici AI Pro/Ultra planında üçüncü taraf ajan/uygulama içinde kullanımı desteklemiyor; ihlal sayılabilir ve hesap askıya alınabilir. Gemini Enterprise veya AI Studio API anahtarı önerilir.',
+        'agy ile bir kez kendi Google hesabınızla giriş yapın, sonra anafor setup ile açın. Headless alt ajan kullanımı 2026-12-01 koşullarıyla izinli; yalnız Gemini modelleri.',
     },
   },
 
@@ -587,6 +587,8 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
       `Antigravity modeli izinli değil: ${model}. İlk aşamada yalnız gemini-* modelleri (üçüncü taraf modeller ek koşullar doğrulanana kadar kapalı).`,
     agyModelUnknown: (model: string) =>
       `agy models listesinde yok: ${model}. workers.antigravity.model ile gemini-* modellerinden birini seçin (agy models).`,
+    localConfigTracked:
+      '.anafor/config.json git tarafından izleniyor, bu yüzden depo içeriği sayılıyor: Antigravity açma, agy ikilisi ve komut izinleri ile user_config inherit bu dosyadan alınmaz. İzlemeyi kaldırın (git rm --cached .anafor/config.json).',
     projectAntigravityEnableIgnored:
       'anafor.config.json içindeki workers.antigravity.enabled yok sayıldı; Antigravity yalnız .anafor/config.json içinden açılır.',
     agyMissing: 'agy kurulu değil',

@@ -3,6 +3,7 @@ import { DEFAULT_CAPACITY, type CapacityConfig } from '../capacity/capacity.js';
 import { DEFAULT_EXTENSIONS, type ExtensionsConfig } from '../extensions/guard.js';
 import type { DepCacheConfig } from '../git/dep-cache.js';
 import type { EffortSetting, TokenProfile } from './token-profile.js';
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { m } from '../i18n/index.js';
@@ -157,6 +158,26 @@ export const DEFAULT_CONFIG: AnaforConfig = {
 };
 
 /** `.anafor/config.json` + proje `anafor.config.json` (proje dosyası önceliklidir). */
+const trackedCache = new Map<string, boolean>();
+/**
+ * `.anafor/config.json` git tarafından izleniyor mu? İzleniyorsa depo içeriğidir: yalnız yerel
+ * yapılandırmaya güvenilen ayarlar (Antigravity açma, agy ikilisi ve komut izinleri, user_config
+ * inherit) bu dosyadan alınmaz. Git yoksa ya da depo değilse izlenmiyor sayılır. Süreç başına önbellek.
+ */
+export function localConfigTracked(root: string): boolean {
+  const hit = trackedCache.get(root);
+  if (hit !== undefined) return hit;
+  const r = spawnSync('git', ['ls-files', '--error-unmatch', '--', '.anafor/config.json'], {
+    cwd: root,
+    stdio: 'ignore',
+    windowsHide: true,
+    timeout: 5_000,
+  });
+  const tracked = r.status === 0;
+  trackedCache.set(root, tracked);
+  return tracked;
+}
+
 export function loadConfig(root: string): AnaforConfig {
   const read = (p: string): Partial<AnaforConfig> => {
     if (!existsSync(p)) return {};
@@ -168,6 +189,10 @@ export function loadConfig(root: string): AnaforConfig {
   };
   const local = read(join(root, '.anafor', 'config.json'));
   const project = read(join(root, 'anafor.config.json'));
+  // Yerel yapılandırma depoya commit edilmişse yerel güven gerektiren ayarlar ondan alınmaz.
+  const tracked = existsSync(join(root, '.anafor', 'config.json')) && localConfigTracked(root);
+  if (tracked) warnOnce('local-config-tracked', m().adapters.localConfigTracked);
+  const trusted: Partial<AnaforConfig> = tracked ? {} : local;
   // Antigravity yalnız yerel yapılandırmadan açılır (ADR-0010): depo içeriği kullanıcının yerine açamaz.
   if (
     project.workers?.antigravity?.enabled === true &&
@@ -198,11 +223,16 @@ export function loadConfig(root: string): AnaforConfig {
       ...project.workers?.[id],
     };
   }
-  if (workers.antigravity)
+  if (workers.antigravity) {
+    // ADR-0010: açma, çalıştırılacak ikili ve komut izinleri yalnız güvenilen yerel yapılandırmadan.
+    const own = trusted.workers?.antigravity;
     workers.antigravity = {
       ...workers.antigravity,
-      enabled: local.workers?.antigravity?.enabled === true,
+      enabled: own?.enabled === true,
+      bin: own?.bin,
+      allowed_commands: own?.allowed_commands,
     };
+  }
   const result = {
     ...DEFAULT_CONFIG,
     ...local,
@@ -238,7 +268,7 @@ export function loadConfig(root: string): AnaforConfig {
     throw new Error('auto_continue requires enabled:boolean and max:non-negative integer');
   }
   for (const id of ['codex', 'cirak']) {
-    const localValue = local.workers?.[id]?.user_config;
+    const localValue = trusted.workers?.[id]?.user_config;
     const projectValue = project.workers?.[id]?.user_config;
     if (projectValue === 'inherit') console.warn(m().adapters.projectInheritIgnored(id));
     const value =

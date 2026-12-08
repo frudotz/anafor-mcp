@@ -474,7 +474,7 @@ node /path/anafor-mcp/dist/cli/main.js migrate /your-project
 | `local` | OpenAI-compatible API (Ollama, LM Studio) | ✅ tested with a fake server | Only `analysis`/`review` (does not edit files) |
 | `opencode` | `opencode run --format json` | ✅ verified (real opencode 1.19.5 + OpenAI-compatible provider) | API key, local model or ChatGPT plan. **A Claude subscription cannot be used with OpenCode**; `anthropic/*` models only with `allow_anthropic_api` |
 | `gemini` | `gemini -p --output-format stream-json --approval-mode auto_edit\|plan` | ✅ verified (real gemini-cli 0.68 + Gemini-API-compatible fake server) | Google AI Pro/Ultra login ended on 2026-06-18; API key, Vertex, or Code Assist Standard/Enterprise only |
-| `antigravity` | `agy -p --output-format stream-json --json-schema <file> --mode accept-edits|plan` | ✅ verified (real agy, conformance test), **disabled by default** | Enabled only from the local `.anafor/config.json`; `gemini-*` models only. No OS sandbox verified (`sandbox: none`): it gets no write jobs while `security.require_os_sandbox` is on. |
+| `antigravity` | `agy -p --output-format stream-json --json-schema <file> --mode accept-edits\|plan` | ✅ verified (real agy, conformance test), **disabled by default** | Enabled only from the local `.anafor/config.json`; `gemini-*` models only. No OS sandbox verified (`sandbox: none`): it gets no write jobs while `security.require_os_sandbox` is on. |
 
 **Usage boundary:** Anafor is for personal, local use: your own account and machine, official, unmodified CLIs. It does not read, store, or transmit credentials/session tokens, or bypass limits. Do not offer Anafor as a hosted service to others through your subscription. High parallelism may trigger provider restrictions.
 
@@ -498,13 +498,13 @@ Example configuration:
 }
 ```
 
-**Antigravity and terminal commands:** headless `agy` automatically denies commands because it cannot ask for permission. Anafor does not use a permission-bypass flag; instead it uses a session-specific `--settings` to allow only these commands: the project's `test_command` value and `workers.antigravity.allowed_commands`. agy 1.5.9 does not support wildcards; commands must match **exactly**. The allowlist is also written into the job brief. Denied commands appear as `error` in the job events.
+**Antigravity and terminal commands:** headless `agy` automatically denies commands because it cannot ask for permission. Anafor does not use a permission-bypass flag; instead it uses a session-specific `--settings` to allow only these commands: the project's `test_command` value and `workers.antigravity.allowed_commands`. `allowed_commands` and `bin` are read only from the uncommitted `.anafor/config.json`; the repository's `anafor.config.json` cannot set them. agy 1.5.9 does not support wildcards; commands must match **exactly**. The allowlist is also written into the job brief. Denied commands appear as `error` in the job events.
 
 ```json
-{ "test_command": "npm test", "workers": { "antigravity": { "enabled": false, "allowed_commands": ["npm run lint"] } } }
+{ "workers": { "antigravity": { "enabled": true, "allowed_commands": ["npm run lint"] } } }
 ```
 
-To enable Antigravity, accept the `anafor setup` prompt or add `{ "workers": { "antigravity": { "enabled": true } } }` only to the uncommitted `.anafor/config.json`. The repository's `anafor.config.json` cannot enable it. The old `accept_terms_risk` and `acknowledge_terms` keys no longer have any effect. If no model is given, agy picks its own default and the stream does not report which model ran, so Anafor always passes `--model` explicitly. The default is `gemini-4-neon-medium`; change it with `workers.antigravity.model`. If the model is not in the official `agy models` list, the worker is marked unavailable.
+To enable Antigravity, accept the `anafor setup` prompt or add `{ "workers": { "antigravity": { "enabled": true } } }` only to the uncommitted `.anafor/config.json`. The repository's `anafor.config.json` cannot enable it. If git tracks `.anafor/config.json`, it counts as repository content: Antigravity enablement, the agy binary, command permissions and `user_config: inherit` are not taken from it (`git rm --cached .anafor/config.json`). The old `accept_terms_risk` and `acknowledge_terms` keys no longer have any effect. If no model is given, agy picks its own default and the stream does not report which model ran, so Anafor always passes `--model` explicitly. The default is `gemini-4-neon-medium`; change it with `workers.antigravity.model`. If the model is not in the official `agy models` list, the worker is marked unavailable.
 
 Real conformance tests (Antigravity: after logging in once with `agy`, `ANAFOR_AGY_BIN=<path to agy.exe> ANAFOR_E2E_AGY=1`):
 - OpenCode, with a fake provider, no account needed: `ANAFOR_E2E_OPENCODE_BIN=<path to opencode> npx vitest run test/integration/opencode-real.test.ts`

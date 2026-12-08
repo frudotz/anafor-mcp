@@ -487,7 +487,7 @@ node /yol/anafor-mcp/dist/cli/main.js migrate /projen
 | `local` | OpenAI uyumlu API (Ollama, LM Studio) | ✅ sahte sunucuyla test | Yalnızca `analysis`/`review` (dosya düzenlemez) |
 | `opencode` | `opencode run --format json` | ✅ doğrulandı (gerçek opencode 1.19.5 + OpenAI uyumlu sağlayıcı) | API anahtarı, yerel model veya ChatGPT planı. **Claude aboneliği OpenCode ile kullanılamaz**; `anthropic/*` modelleri yalnızca `allow_anthropic_api` ile |
 | `gemini` | `gemini -p --output-format stream-json --approval-mode auto_edit\|plan` | ✅ doğrulandı (gerçek gemini-cli 0.68 + Gemini API uyumlu sahte sunucu) | Google AI Pro/Ultra girişi 2026-06-18'de kapandı; yalnızca API anahtarı, Vertex veya Code Assist Standard/Enterprise |
-| `antigravity` | `agy -p --output-format stream-json --json-schema <dosya> --mode accept-edits|plan` | ✅ doğrulandı (gerçek agy, uyum testi), **varsayılan kapalı** | Yalnız yerel `.anafor/config.json` ile açılır; yalnız `gemini-*` modelleri. İşletim sistemi sandbox'ı doğrulanmadı (`sandbox: none`): `security.require_os_sandbox` açıkken yazma işi almaz. |
+| `antigravity` | `agy -p --output-format stream-json --json-schema <dosya> --mode accept-edits\|plan` | ✅ doğrulandı (gerçek agy, uyum testi), **varsayılan kapalı** | Yalnız yerel `.anafor/config.json` ile açılır; yalnız `gemini-*` modelleri. İşletim sistemi sandbox'ı doğrulanmadı (`sandbox: none`): `security.require_os_sandbox` açıkken yazma işi almaz. |
 
 **Kullanım sınırı:** Anafor kişisel ve yerel kullanım içindir: kendi hesabın ve makinen, resmi ve değiştirilmemiş CLI'lar. Kimlik bilgisi/oturum token'ı okunmaz, saklanmaz veya aktarılmaz; limit atlatılmaz. Anafor'u abonelik üzerinden başkalarına barındırılmış hizmet olarak sunma. Yüksek paralellik sağlayıcı kısıtlamasına yol açabilir.
 
@@ -511,12 +511,12 @@ node /yol/anafor-mcp/dist/cli/main.js migrate /projen
 ```
 
 
-**Antigravity ve terminal komutları:** headless `agy`, izin soramadığı için komutları otomatik reddeder. Anafor izin atlatma bayrağı kullanmaz; bunun yerine o oturuma özel `--settings` ile yalnızca şu komutlara izin verir: projenin `test_command` değeri ve `workers.antigravity.allowed_commands`. agy 1.5.9 joker desteklemez, komutlar **birebir** eşleşmelidir. İzin listesi iş emrine de yazılır. Reddedilen komutlar iş olaylarında `error` olarak görünür.
+**Antigravity ve terminal komutları:** headless `agy`, izin soramadığı için komutları otomatik reddeder. Anafor izin atlatma bayrağı kullanmaz; bunun yerine o oturuma özel `--settings` ile yalnızca şu komutlara izin verir: projenin `test_command` değeri ve `workers.antigravity.allowed_commands`. `allowed_commands` ve `bin` yalnız commit edilmeyen `.anafor/config.json` içinden okunur; depodaki `anafor.config.json` bunları belirleyemez. agy 1.5.9 joker desteklemez, komutlar **birebir** eşleşmelidir. İzin listesi iş emrine de yazılır. Reddedilen komutlar iş olaylarında `error` olarak görünür.
 
 ```json
-{ "test_command": "npm test", "workers": { "antigravity": { "enabled": false, "allowed_commands": ["npm run lint"] } } }
+{ "workers": { "antigravity": { "enabled": true, "allowed_commands": ["npm run lint"] } } }
 ```
-Antigravity'yi açmak için `anafor setup` onayını verin ya da yalnız commit edilmeyen `.anafor/config.json` içine `{ "workers": { "antigravity": { "enabled": true } } }` yazın. Depodaki `anafor.config.json` Antigravity'yi açamaz. Eski `accept_terms_risk` ve `acknowledge_terms` anahtarları artık etkisiz. Model belirtilmezse agy kendi varsayılanını seçer ve akış hangi modelin kullanıldığını bildirmez; bu yüzden Anafor `--model`'i her zaman açıkça geçirir. Varsayılan `gemini-4-neon-medium`; `workers.antigravity.model` ile değişir. Model resmi `agy models` listesinde yoksa işçi kullanılamaz olarak işaretlenir.
+Antigravity'yi açmak için `anafor setup` onayını verin ya da yalnız commit edilmeyen `.anafor/config.json` içine `{ "workers": { "antigravity": { "enabled": true } } }` yazın. Depodaki `anafor.config.json` Antigravity'yi açamaz. `.anafor/config.json` git tarafından izleniyorsa depo içeriği sayılır: Antigravity açma, agy ikilisi, komut izinleri ve `user_config: inherit` ondan alınmaz (`git rm --cached .anafor/config.json`). Eski `accept_terms_risk` ve `acknowledge_terms` anahtarları artık etkisiz. Model belirtilmezse agy kendi varsayılanını seçer ve akış hangi modelin kullanıldığını bildirmez; bu yüzden Anafor `--model`'i her zaman açıkça geçirir. Varsayılan `gemini-4-neon-medium`; `workers.antigravity.model` ile değişir. Model resmi `agy models` listesinde yoksa işçi kullanılamaz olarak işaretlenir.
 
 Gerçek uyum testleri (Antigravity: `agy` ile bir kez giriş yaptıktan sonra `ANAFOR_AGY_BIN=<agy.exe yolu> ANAFOR_E2E_AGY=1`):
 - OpenCode, hesap gerektirmeden sahte sağlayıcıyla: `ANAFOR_E2E_OPENCODE_BIN=<opencode yolu> npx vitest run test/integration/opencode-real.test.ts`

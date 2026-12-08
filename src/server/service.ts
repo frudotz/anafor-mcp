@@ -1,4 +1,5 @@
 import { defaultAdapters, type AdapterRegistry } from '../adapters/registry.js';
+import { isAllowedAgyModel } from '../adapters/google.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
 import { canonicalWorkerId, loadConfig } from '../core/config.js';
 import { newId, nowIso } from '../core/ids.js';
@@ -874,7 +875,10 @@ export class AnaforService {
       worker: workerId,
       model:
         input.model ??
-        (input.role === 'review' && workerId === canonicalWorkerId(reviewConfig.worker)
+        (input.role === 'review' &&
+        workerId === canonicalWorkerId(reviewConfig.worker) &&
+        // Antigravity yalnız gemini-* kabul eder (ADR-0010); uymayan inceleme modeli geçirilmez.
+        (workerId !== 'antigravity' || isAllowedAgyModel(reviewConfig.model ?? ''))
           ? reviewConfig.model
           : null),
       workspaceMode: workspace,
