@@ -410,6 +410,24 @@ anafor ext list
 
 If the files change later, the extension will not run until it is rescanned. For MCP servers, if the command in `.mcp.json` differs from the recorded one, the server is still blocked.
 
+**Capability profiles (#108, experimental).** A registered skill, MCP server or bundle can carry a profile with cost, measured benefit and task signatures: `anafor ext profile <name> [--user] [--kind skill|mcp|bundle] --file profile.json` (`--clear` removes it). The profile survives rescans; a measurement goes stale when the content digest it was measured on changes or `valid_days` passes. Example:
+
+```json
+{
+  "benefit": "measured",
+  "default": "on-demand",
+  "gate": "none",
+  "signatures": [{ "keywords": ["security"], "paths": ["src/auth/"], "strength": "strong" }],
+  "roles": ["review"],
+  "cost": { "context_tokens": 1200, "cost_factor": 1.4 },
+  "measured_sha256": "<sha256 from the registry>",
+  "measured_at": "2026-12-01T00:00:00Z",
+  "valid_days": 90
+}
+```
+
+`extensions.capabilities.mode: "advise"` runs a pure, deterministic resolver on every new dispatch (no LLM, no network) and writes the decision (`enabled`, `disabled`, `gated`, name-mention suggestion) to a `capabilities` job event. Behavior does not change. The default `off` never runs the resolver. The applying mode (`enforce`) will be added once the ADR-0022 net-benefit rule is confirmed by a benchmark.
+
 **Plugin bundles (#109).** Claude Code marketplace plugins carry skills, agents, hooks and MCP servers. `anafor ext adopt-bundle <name@marketplace>` scans an installed bundle in place and, if it passes, records it in the user registry as `kind: bundle` (content digest, quick digest, version, component counts). If the content changes during the scan, nothing is recorded.
 
 - **Worker (cirak):** a bundle kept enabled with `workers.cirak.plugins` is only loaded if it is registered and unchanged; an unscanned or changed bundle is disabled for that session and a warning is added to the job events (fail-closed). The Codex worker already disables plugins in isolate mode.

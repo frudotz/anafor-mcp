@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { anaforHome } from '../limits/limits.js';
 import { bundleStatus, installedClaudeBundles } from './bundles.js';
+import type { CapabilityProfile } from './capabilities.js';
 
 /**
  * Eklenti kaydı (F23). Taramadan geçen her skill/MCP içerik özetiyle kaydedilir; özet
@@ -39,6 +40,8 @@ export interface ExtensionEntry {
   command?: string[];
   /** Paket (#109): hızlı özet (yol + boyut + mtime), sürüm, sağlayıcı, bileşen sayımı. */
   quick_digest?: string;
+  /** Yetenek profili (#108, ADR-0022): maliyet, yarar, görev imzaları. Yeniden taramada korunur. */
+  capability?: CapabilityProfile;
   /** Paket (#109): kurulum başına özetler. */
   installs?: BundleInstall[];
   version?: string;
@@ -102,10 +105,11 @@ export function readRegistry(
 }
 
 export function upsertEntry(root: string, e: ExtensionEntry, env?: NodeJS.ProcessEnv): void {
-  const list = readRegistry(e.scope, root, env).filter(
-    (x) => !(x.name === e.name && x.kind === e.kind),
-  );
-  list.push(e);
+  const all = readRegistry(e.scope, root, env);
+  const old = all.find((x) => x.name === e.name && x.kind === e.kind);
+  const list = all.filter((x) => x !== old);
+  // Yeniden taramada yetenek profili korunur; içerik değiştiyse ölçüm bayat sayılır.
+  list.push(!e.capability && old?.capability ? { ...e, capability: old.capability } : e);
   const f = regFile(e.scope, root, env);
   mkdirSync(join(f, '..'), { recursive: true });
   // Atomik yazım: yarım dosya okunmaz.

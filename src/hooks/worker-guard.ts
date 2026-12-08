@@ -27,7 +27,7 @@ const PLUGIN_DIR_PATH = /\.claude[\\/]+plugins(?:[\\/]|$)/i;
 /** Yetki veren Anafor komutları: yalnız kullanıcının kendi terminalinde çalışır. */
 // Yetki ve ayar dosyalarını Anafor üzerinden değiştiren komutlar (#110): işçi çalıştıramaz.
 const ANAFOR_GRANT_CMD =
-  /(?:\banafor(?:\.cmd|\.exe)?|\bmain\.js)\s+(?:grant|protect|permissions\s+grant|roles\s+set|capacity|migrate|setup|init|ext\s+(?:add|adopt|adopt-bundle|add-mcp|remove))\b/i;
+  /(?:\banafor(?:\.cmd|\.exe)?|\bmain\.js)\s+(?:grant|protect|permissions\s+grant|roles\s+set|capacity|migrate|setup|init|ext\s+(?:add|adopt|adopt-bundle|add-mcp|remove|profile))\b/i;
 
 const inside = (base: string, abs: string): boolean => {
   const r = relative(base, abs);

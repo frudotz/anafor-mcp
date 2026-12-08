@@ -423,6 +423,24 @@ anafor ext list
 
 Dosyalar sonradan değişirse eklenti yeniden taranmadan çalışmaz. MCP sunucularında `.mcp.json`'daki komut kayıttakinden farklıysa sunucu yine engellenir.
 
+**Yetenek profilleri (#108, deneysel).** Kayıtlı bir skill, MCP sunucusu ya da pakete maliyet, ölçülen yarar ve görev imzası içeren bir profil eklenebilir: `anafor ext profile <ad> [--user] [--kind skill|mcp|bundle] --file profil.json` (`--clear` siler). Profil yeniden taramada korunur; ölçüm, ölçüldüğü içerik özeti değişince ya da `valid_days` dolunca bayat sayılır. Örnek:
+
+```json
+{
+  "benefit": "measured",
+  "default": "on-demand",
+  "gate": "none",
+  "signatures": [{ "keywords": ["güvenlik", "security"], "paths": ["src/auth/"], "strength": "strong" }],
+  "roles": ["review"],
+  "cost": { "context_tokens": 1200, "cost_factor": 1.4 },
+  "measured_sha256": "<kayıttaki sha256>",
+  "measured_at": "2026-12-01T00:00:00Z",
+  "valid_days": 90
+}
+```
+
+`extensions.capabilities.mode: "advise"` her yeni dağıtımda saf ve deterministik bir çözümleyici çalıştırır (LLM ve ağ yok) ve kararı (`enabled`, `disabled`, `gated`, adla anma önerisi) `capabilities` iş olayına yazar. Davranış değişmez. Varsayılan `off`: çözümleyici hiç çalışmaz. Uygulama modu (`enforce`), ADR-0022'deki net yarar kuralı benchmark ile doğrulanınca eklenecek.
+
 **Eklenti paketleri (#109).** Claude Code marketplace eklentileri skill, ajan, hook ve MCP sunucusu taşır. `anafor ext adopt-bundle <ad@marketplace>` kurulu paketi yerinde tarar ve geçerse kullanıcı kaydına `kind: bundle` olarak yazar (içerik özeti, hızlı özet, sürüm, bileşen sayımı). Tarama sırasında içerik değişirse kayıt yapılmaz.
 
 - **İşçi (cirak):** `workers.cirak.plugins` ile açık bırakılan paket yalnız kayıtlı ve değişmemişse açılır; taranmamış ya da değişmiş paket o oturumda kapatılır ve iş olaylarına uyarı yazılır (fail-closed). Codex işçisi yalıtılmış modda eklentileri zaten kapatır.

@@ -414,6 +414,8 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
   },
 
   ext: {
+    profileSet: (n: string) => `Capability profile saved: ${n}`,
+    profileCleared: (n: string) => `Capability profile removed: ${n}`,
     install:
       'SkillSpector not found. Install (Python 3.12/3.13): `py -3.13 -m venv ~/.anafor/tools/skillspector` and `~/.anafor/tools/skillspector/Scripts/python -m pip install git+https://github.com/NVIDIA/skillspector.git` (Linux/macOS: bin/python), or `uv tool install --python 3.13 git+https://github.com/NVIDIA/skillspector.git`. Custom path: anafor.config.json → extensions.skillspector_bin',
     scan: 'scan',
@@ -433,6 +435,8 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
                                           scan an installed Claude Code plugin bundle and register it
   anafor ext adopt <name> [--user] [--accept-risk]
                                           scan an already installed skill in place and register it
+  anafor ext profile <name> [--user] [--kind skill|mcp|bundle] --file <json> | --clear
+                                          set or remove a capability profile (#108)
   anafor ext remove <name> [--user] [--mcp|--bundle] delete the registration (files untouched)
 Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-risk (user approval).`,
     noneInstalled: 'No local skills or project MCP servers installed.',

@@ -22,6 +22,11 @@ export interface ExtensionsConfig {
    * kapatır; `off` paket kayıtlarını yok sayar. Kullanıcının kendi oturumuna dokunulmaz.
    */
   bundles?: 'enforce' | 'off';
+  /**
+   * Yetenek çözümleyici (#108): `off` (varsayılan, hiç çalışmaz) ya da `advise` (her dağıtımda
+   * kararı `capabilities` iş olayına yazar; davranış değişmez).
+   */
+  capabilities?: { mode: 'off' | 'advise' };
 }
 
 export const DEFAULT_EXTENSIONS: ExtensionsConfig = {

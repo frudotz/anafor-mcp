@@ -55,6 +55,8 @@ import {
   generateTestEvidence,
 } from '../governance/evidence.js';
 import { ensurePolicy } from '../governance/policy.js';
+import { readRegistry } from '../extensions/registry.js';
+import { resolveCapabilities, summarizeResolution } from '../extensions/capabilities.js';
 import { activeGrants, createGrant, endGrant } from '../hooks/grants.js';
 import { describeDiff, ensureBaseline, verifyProtected } from '../governance/protected-state.js';
 import { m } from '../i18n/index.js';
@@ -902,6 +904,7 @@ export class AnaforService {
     }
     const warnings: string[] = [];
     warnings.push(...new Set(overlapWarnings));
+    this.adviseCapabilities(job.id, task, input);
     if (routeNotes.length) {
       this.store.appendEvent(job.id, 'route', routeNotes.join('; '));
       warnings.push(...routeNotes);
@@ -1909,6 +1912,34 @@ export class AnaforService {
       },
       note: s().evidenceNote,
     };
+  }
+
+  /**
+   * Yetenek çözümleyici, `advise` modu (#108). Yalnız yeni dağıtımda çalışır (resume yeniden
+   * hesaplamaz); hata dağıtımı durdurmaz.
+   */
+  private adviseCapabilities(
+    jobId: string,
+    task: { title: string; objective: string },
+    input: DispatchInput,
+  ): void {
+    try {
+      const cfg = loadConfig(this.store.paths.root).extensions.capabilities;
+      if (cfg?.mode !== 'advise') return;
+      const root = this.store.paths.root;
+      const entries = [...readRegistry('project', root), ...readRegistry('user', root)];
+      const r = resolveCapabilities(
+        {
+          text: [task.title, task.objective, input.instructions].join(' '),
+          contextRefs: [...(input.inputs?.files ?? []), ...(input.inputs?.refs ?? [])],
+          role: input.role,
+        },
+        entries,
+      );
+      if (r.results.length) this.store.appendEvent(jobId, 'capabilities', summarizeResolution(r));
+    } catch {
+      // öneri katmanı dağıtımı etkilemez
+    }
   }
 
   // ---- müdahale (pürüz istisnası) ----
