@@ -110,7 +110,7 @@ function breakStale(lock: string): void {
  * Eşzamanlı yazıcılar aynı önceki kaydı göstermesin diye kısa süreli dosya kilidi. Kilit
  * alınamazsa kayıt yine yazılır (`chain_lock: "timeout"`): denetim kaydı kaybolmaz.
  */
-function withLock<T>(file: string, fn: (locked: boolean) => T): T {
+export function withLock<T>(file: string, fn: (locked: boolean) => T): T {
   const lock = `${file}.lock`;
   const me: LockOwner = { token: randomUUID(), pid: process.pid, host: hostname() };
   const deadline = Date.now() + LOCK_WAIT_MS;

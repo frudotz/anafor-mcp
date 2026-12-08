@@ -8,7 +8,6 @@ import {
 } from '../extensions/registry.js';
 import { findSkillspector, scanPath, type ScanResult } from '../extensions/skillspector.js';
 import { readTrust, trustServer, trustStatus, untrustServer } from '../extensions/mcp-trust.js';
-import { projectMcpServers } from '../extensions/registry.js';
 import { interactive } from './ui.js';
 import type { Role } from '../contracts/worker-result.js';
 import { realpathSync } from 'node:fs';
@@ -148,7 +147,8 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
     const sourceDir = flag('source-dir');
     if (!name || !sourceDir || !tools.length) return { lines: [help()], code: 2 };
     const dd = rest.indexOf('--');
-    const command = dd >= 0 ? rest.slice(dd + 1) : projectMcpServers(root)[name];
+    // Komut her zaman açıkça verilir: işçinin yazabileceği .mcp.json'dan alınmaz (#133).
+    const command = dd >= 0 ? rest.slice(dd + 1) : [];
     if (!command?.length) return { lines: [m().ext.trustNoCommand(name)], code: 2 };
     const bin = findSkillspector(loadConfig(root).extensions.skillspector_bin);
     if (!bin) return { lines: [kurulum()], code: 2 };
@@ -162,7 +162,19 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
         roles,
         scanner: (d) => scanPath(bin, d),
       });
-      return { lines: [m().ext.trusted(rec.name, rec.tools.join(', '))], code: 0 };
+      return {
+        lines: [
+          m().ext.trusted(rec.name, rec.tools.join(', ')),
+          `  command:    ${rec.command.join(' ')}`,
+          `  executable: ${rec.executable.path} (sha256 ${rec.executable.sha256.slice(0, 16)})`,
+          `  source:     ${rec.source.dir} (tree ${rec.source.tree_sha256.slice(0, 16)}, version ${rec.source.version ?? '?'})`,
+          ...Object.entries(rec.files).map(
+            ([p, h]) => `  file:       ${p} (sha256 ${h.slice(0, 16)})`,
+          ),
+          `  roles:      ${rec.roles.length ? rec.roles.join(', ') : '*'}`,
+        ],
+        code: 0,
+      };
     } catch (e) {
       return { lines: [(e as Error).message], code: 1 };
     }

@@ -597,6 +597,8 @@ export class CodexAdapter implements WorkerAdapter {
       out.push('-c', `${k}.cwd=${JSON.stringify(g.cwd)}`);
       // Oturumda yalnız güvenilen araçlar görünür (araç bazında sınırlama).
       out.push('-c', `${k}.enabled_tools=${JSON.stringify(g.tools)}`);
+      // Başka yapılandırma katmanlarından ortam değişkeni karışmasın (ör. NODE_OPTIONS).
+      out.push('-c', `${k}.env={}`);
       for (const tool of g.tools) out.push('-c', `${k}.tools.${tool}.approval_mode="approve"`);
     }
     return out;

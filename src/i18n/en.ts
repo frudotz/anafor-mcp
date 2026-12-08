@@ -452,7 +452,7 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
     trustInteractive:
       'anafor ext trust runs only for the user, in an interactive terminal and with --yes; agents cannot create trust records.',
     trustNoCommand: (n: string) =>
-      `No command found for ${n}: it is not in .mcp.json; give the command after --.`,
+      `A command is required for ${n}: give it explicitly after -- (.mcp.json is not used; workers can change it).`,
     trusted: (n: string, tools: string) =>
       `Trusted record created: ${n} (auto-approved tools: ${tools}). If the source, executable or dependencies change, the record becomes invalid.`,
     profileSet: (n: string) => `Capability profile saved: ${n}`,

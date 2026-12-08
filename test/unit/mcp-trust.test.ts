@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { decideWorker } from '../../src/hooks/worker-guard.js';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CodexAdapter } from '../../src/adapters/codex.js';
@@ -225,5 +226,108 @@ describe('iş akışı', () => {
       else process.env.ANAFOR_HOME = prevHome;
       t.cleanup();
     }
+  });
+});
+
+describe('inceleme bulguları (#133)', () => {
+  let t: ReturnType<typeof tempDir>;
+  let env: NodeJS.ProcessEnv;
+  let project: string;
+  let src: string;
+  let exe: string;
+  beforeEach(() => {
+    t = tempDir();
+    env = { ...process.env, ANAFOR_HOME: join(t.dir, 'home') };
+    project = join(t.dir, 'project');
+    src = join(t.dir, 'servers', 'probe');
+    mkdirSync(join(project, 'lib'), { recursive: true });
+    mkdirSync(join(src, 'node_modules'), { recursive: true });
+    writeFileSync(join(src, 'server.js'), 'console.log(1)');
+    writeFileSync(join(project, 'lib', 'index.js'), 'module.exports = 1');
+    exe = join(t.dir, 'bin', 'runner.cmd');
+    mkdirSync(join(t.dir, 'bin'));
+    writeFileSync(exe, 'echo run');
+  });
+  afterEach(() => t.cleanup());
+  const trust = (o: Record<string, unknown> = {}) =>
+    trustServer({
+      root: project,
+      name: 'probe',
+      command: [exe, 'server.js'],
+      sourceDir: src,
+      tools: ['ping'],
+      scanner: () => SAFE,
+      env,
+      ...o,
+    });
+
+  it('H1: proje içini gösteren bağ (junction/symlink) güveni engeller', () => {
+    symlinkSync(join(project, 'lib'), join(src, 'node_modules', 'lib'), 'junction');
+    expect(() => trust()).toThrow(/proje içinde/);
+  });
+
+  it('H1: proje dışı bağ hedefinin içeriği özete girer', () => {
+    const ext = join(t.dir, 'shared-lib');
+    mkdirSync(ext);
+    writeFileSync(join(ext, 'index.js'), 'a');
+    symlinkSync(ext, join(src, 'node_modules', 'shared'), 'junction');
+    trust();
+    expect(trustedGrants(project, 'review', env).grants).toHaveLength(1);
+    writeFileSync(join(ext, 'index.js'), 'b');
+    expect(trustedGrants(project, 'review', env).rejected[0]!.reason).toMatch(/değişti/);
+  });
+
+  it('H2: satır içi kod, paket çalıştırıcı ve kaynağa bağlı olmayan komut reddedilir', () => {
+    expect(() => trust({ command: [exe, '-e', 'payload'] })).toThrow(/satır içi/);
+    expect(() => trust({ command: [exe, '--eval=x', 'server.js'] })).toThrow(/satır içi/);
+    expect(() => trust({ command: ['npx', 'some-mcp'] })).toThrow(/paket çalıştırıcı/);
+    expect(() => trust({ command: [exe] })).toThrow(/kaynağa bağlı değil/);
+    expect(readTrust(env)).toEqual([]);
+  });
+
+  it('L8: projeyi kapsayan kaynak dizin reddedilir', () => {
+    expect(() => trust({ sourceDir: t.dir, command: [exe, 'servers/probe/server.js'] })).toThrow(
+      /kapsıyor/,
+    );
+  });
+
+  it('M3: bozuk ya da sahte alanlı kayıtlar okunmaz', () => {
+    trust();
+    const rec = readTrust(env)[0]!;
+    mkdirSync(join(t.dir, 'home'), { recursive: true });
+    writeFileSync(
+      join(t.dir, 'home', 'mcp-trust.json'),
+      JSON.stringify({
+        servers: [
+          rec,
+          { ...rec, name: 'x.y = 1' },
+          { ...rec, name: 'b', tools: ['a"b'] },
+          { ...rec, name: 'c', roles: ['admin'] },
+          { ...rec, name: 'd', project_root: 'relative' },
+        ],
+      }),
+    );
+    expect(readTrust(env).map((r) => r.name)).toEqual(['probe']);
+  });
+
+  it('M4: onay doğrulanmış çalıştırılabilir dosyanın tam yolunu taşır', () => {
+    trust();
+    expect(trustedGrants(project, 'review', env).grants[0]!.command).toBe(realpathSync(exe));
+  });
+
+  it('M3: işçi koruması güven dosyasını ve komutlarını engeller', () => {
+    const home = join(t.dir, 'home');
+    const ctx = {
+      root: project,
+      workdir: project,
+      home,
+      env: { ...process.env, ANAFOR_HOME: home },
+      config: { extensions: { enforce: 'block' as const, skillspector_bin: null } },
+    };
+    const deny = (tool: string, input: Record<string, unknown>) =>
+      decideWorker({ tool_name: tool, tool_input: input, cwd: project }, ctx)?.action;
+    expect(deny('Write', { file_path: join(home, 'mcp-trust.json'), content: '{}' })).toBe('deny');
+    expect(deny('Bash', { command: 'anafor ext trust probe --yes -- node s.js' })).toBe('deny');
+    expect(deny('Bash', { command: 'anafor ext untrust probe' })).toBe('deny');
   });
 });

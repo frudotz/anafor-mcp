@@ -446,7 +446,7 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
     trustInteractive:
       'anafor ext trust yalnız kullanıcı tarafından, etkileşimli terminalde ve --yes ile çalışır; ajanlar güven kaydı oluşturamaz.',
     trustNoCommand: (n: string) =>
-      `${n} için komut bulunamadı: .mcp.json içinde yok; komutu -- sonrasında verin.`,
+      `${n} için komut gerekli: komutu -- sonrasında açıkça verin (.mcp.json kullanılmaz; işçiler değiştirebilir).`,
     trusted: (n: string, tools: string) =>
       `Güvenilir kayıt oluşturuldu: ${n} (otomatik onaylanan araçlar: ${tools}). Kaynak, çalıştırılabilir dosya ya da bağımlılıklar değişirse kayıt geçersiz olur.`,
     profileSet: (n: string) => `Yetenek profili kaydedildi: ${n}`,
