@@ -1,7 +1,15 @@
+import { spawnSync } from 'node:child_process';
+import { hostname } from 'node:os';
 import { mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { appendChained, chainFiles, verifyChain } from '../../src/governance/audit-chain.js';
+import {
+  appendChained,
+  chainFiles,
+  lockStale,
+  processAlive,
+  verifyChain,
+} from '../../src/governance/audit-chain.js';
 import { migrateFromOrchestrator } from '../../src/governance/migrate.js';
 import { Store } from '../../src/store/store.js';
 import { tempDir } from '../helpers.js';
@@ -109,6 +117,46 @@ describe('göç ve zincir (#131 M1)', () => {
       expect(r).toMatchObject({ records: 4, chained: 4, broken: [] });
     } finally {
       store.close();
+    }
+  });
+});
+
+describe('kilit sahipliği (#131 L-a)', () => {
+  const deadPid = () => {
+    const r = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    return r.pid!;
+  };
+  it('canlı yazıcının kilidi yavaş diye kırılmaz', () => {
+    const me = { token: 't', pid: process.pid, host: hostname() };
+    expect(lockStale(me, 5_000)).toBe(false);
+    expect(lockStale(me, 29_000)).toBe(false);
+    expect(lockStale(me, 31_000)).toBe(true); // askıda kalmış süreç
+  });
+  it('çökmüş yazıcının kilidi hemen devralınır', () => {
+    expect(processAlive(process.pid)).toBe(true);
+    const pid = deadPid();
+    expect(processAlive(pid)).toBe(false);
+    expect(lockStale({ token: 't', pid, host: hostname() }, 10)).toBe(true);
+  });
+  it('başka makinedeki sahip yalnız uzun sürede; okunamayan kilit kısa eşikte', () => {
+    expect(lockStale({ token: 't', pid: 1, host: 'baska-makine' }, 5_000)).toBe(false);
+    expect(lockStale(null, 1_000)).toBe(false);
+    expect(lockStale(null, 3_000)).toBe(true);
+  });
+  it('çökmüş sahibin taze kilidi beklemeden aşılır', () => {
+    const t = tempDir();
+    try {
+      const file = join(t.dir, 'operations.jsonl');
+      writeFileSync(
+        `${file}.lock`,
+        JSON.stringify({ token: 'x', pid: deadPid(), host: hostname() }),
+      );
+      const t0 = Date.now();
+      appendChained(file, { n: 1 });
+      expect(Date.now() - t0).toBeLessThan(1_000);
+      expect(readFileSync(file, 'utf8')).not.toContain('chain_lock');
+    } finally {
+      t.cleanup();
     }
   });
 });

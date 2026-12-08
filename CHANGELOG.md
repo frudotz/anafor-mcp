@@ -4,6 +4,7 @@ Biçim: [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) · Sürümleme:
 
 ## [Yayımlanmamış]
 
+- Denetim kaydı kilidinde sahiplik doğrulaması (#131 izleme): kilit sahibinin süreç kimliği ve makinesini taşır; yalnız sahibi çökmüşse hemen, canlıysa ancak 30 sn askıda kaldıktan sonra devralınır. Sahiplik yazılamazsa boş kilit kalmaz. Belgeler: hash zinciri kurcalamayı tespit edilebilir kılar, değiştirilemez kayıt sağlamaz.
 - Denetim kaydı hash zinciri (#119, adım 6): `operations.jsonl` kayıtları önceki satırın özetini `prev_sha256` alanında taşır; eşzamanlı yazıcılar için kısa dosya kilidi. `anafor doctor` zinciri doğrular (`AUDIT_CHAIN_OK` / `AUDIT_CHAIN_BROKEN`). Kurcalamayı görünür kılar, engellemez; eski kayıtlar zincir öncesi sayılır.
 - İncelemede doğrulama komutları (#110 A1, K4): `review.verify_commands: true` (varsayılan kapalı, yalnız `.anafor/config.json` içinden) salt okunur inceleme ve analiz işlerine doğrulama komutlarını verir (`test_command`, `test`, `lint`, `typecheck`, `format:check`). Yalnız OS sandbox'ı etkin işçilere (Codex, `os_sandbox` etkin cirak); cirak'a birebir izin kuralı olarak. İşin yazdığı dosyalar `verify_writes` olayı ve uyarıyla raporlanır.
 - Codex onay politikası (#110 A1): her işe `approval_policy="never"` açıkça verilir; `user_config: inherit` ile kullanıcının onay ayarı headless işlerde sessiz retlere yol açmaz. Sandbox gevşemez. Geri alma: `workers.codex.explicit_approval: false`. `runtime_config` içinde `approval`.
