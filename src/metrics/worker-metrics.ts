@@ -33,8 +33,12 @@ export type FailureSource =
   | 'quota'
   | 'adapter'
   | 'timeout'
+  /** Şema dışı çıktı, şemayı işçinin kendisinin zorlamadığı (`prompted`) sağlayıcılarda. */
+  | 'output'
   | 'model'
   | 'unknown';
+
+const TAGGED: readonly string[] = ['sandbox', 'authorization', 'environment', 'adapter'];
 
 export type Dimension = 'role' | 'difficulty' | 'model' | 'os' | 'config';
 export const DIMENSIONS: readonly Dimension[] = ['role', 'difficulty', 'model', 'os', 'config'];
@@ -43,9 +47,12 @@ const ADAPTER_ERROR_RE = /^(?:İşçi çıkış kodu|Bilinmeyen işçi|invalid_o
 const ENV_ERROR_RE = /^(?:worktree_setup|Başlatma hatası)/;
 
 /**
- * Kesintinin kaynağı. Öncelik: olay sinyalleri (sandbox, yetkilendirme, ağ) > iş durumu (devir =
- * kota, zaman aşımı, geçersiz çıktı = adaptör) > işçi beyanı (kota, araç eksikliği) > sonuçla biten
- * başarısızlık (model/görev). Ham akış yoksa işçi beyanındaki sınıflar sinyal yerine kullanılır.
+ * Kesintinin kaynağı. Öncelik: olay sinyalleri (sandbox, yetkilendirme, ağ) > Anafor'un kesinti
+ * anında yazdığı kaynak etiketi (`failure_source` olayı: koruma, sandbox zorunluluğu, kurulum,
+ * başlatma, yetim runner, işçi çıkışı) > iş durumu (devir = kota, zaman aşımı; geçersiz çıktı:
+ * şemayı işçi kendisi zorluyorsa `adapter`, yoksa `output`) > işçi beyanı (kota, araç eksikliği) >
+ * sonuçla biten başarısızlık (model/görev). Etiketsiz eski işlerde ileti metni yedek olarak
+ * kullanılır. Ham akış yoksa işçi beyanındaki sınıflar sinyal yerine kullanılır.
  */
 export function failureSource(input: {
   state: JobState;
@@ -54,6 +61,9 @@ export function failureSource(input: {
   error: string | null;
   signals: ProviderSignals | null;
   declared: readonly string[];
+  tagged?: string | null;
+  /** İşçinin yapılandırılmış çıktı kipi (`native` | `prompted`); bilinmiyorsa null. */
+  structured?: string | null;
 }): FailureSource | null {
   if (!input.interrupted) return null;
   const has = (c: string) =>
@@ -63,13 +73,15 @@ export function failureSource(input: {
   if (has('sandbox') || has('permission')) return 'sandbox';
   if (has('approval') || has('mcp')) return 'authorization';
   if (has('network')) return 'environment';
+  if (input.tagged && TAGGED.includes(input.tagged)) return input.tagged as FailureSource;
   if (input.state === 'failed_over' || input.declared.includes('rate-limit')) return 'quota';
   if (input.state === 'timed_out') return 'timeout';
-  if (input.state === 'invalid_output') return 'adapter';
+  if (input.state === 'invalid_output')
+    return input.structured === 'prompted' ? 'output' : 'adapter';
   const err = input.error ?? '';
   if (ENV_ERROR_RE.test(err) || input.declared.includes('tool-missing')) return 'environment';
-  if (input.hasResult) return 'model';
   if (ADAPTER_ERROR_RE.test(err)) return 'adapter';
+  if (input.hasResult) return 'model';
   return 'unknown';
 }
 
@@ -143,7 +155,26 @@ export function jobMetrics(store: Store, job: Job, interventions = 0): JobMetric
   const worker = job.worker === 'claude-lite' ? 'cirak' : job.worker;
   const events = store.listEvents(job.id, 0, 40);
   const runtime = events.find((e) => e.type === 'runtime');
-  const config = events.find((e) => e.type === 'runtime_config')?.summary ?? 'unknown';
+  // runtime_config: "k=v k=v"; model ayrı boyuttur, yapılandırma dizgisinden çıkarılır.
+  const rcRaw = events.find((e) => e.type === 'runtime_config')?.summary ?? null;
+  const rc = new Map(
+    (rcRaw ?? '')
+      .split(' ')
+      .filter((x) => x.includes('='))
+      .map((x) => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)] as const),
+  );
+  const config = rcRaw
+    ? [...rc.entries()]
+        .filter(([k]) => k !== 'model')
+        .map(([k, v]) => `${k}=${v}`)
+        .join(' ')
+    : 'unknown';
+  // Kaynak etiketi işin SONUNDA yazılır: yalnız başarısız işlerde tüm olaylara bakılır.
+  const tagged =
+    job.state === 'failed'
+      ? (store.listEvents(job.id, 0, 100_000).findLast((e) => e.type === 'failure_source')
+          ?.summary ?? null)
+      : null;
   const task = typeof store.getTask === 'function' ? store.getTask(job.taskId) : null;
   const version = runtime ? (RUNTIME_RE.exec(runtime.summary)?.[1] ?? null) : null;
   const obs = observeJob(job);
@@ -175,7 +206,8 @@ export function jobMetrics(store: Store, job: Job, interventions = 0): JobMetric
     interrupted_authz_declared: Boolean(obs?.classes.some((c) => AUTHZ_CLASSES.includes(c))),
     interventions,
     difficulty: task?.reviewLevel ?? 'unknown',
-    model: job.model ?? 'default',
+    // Etkili model (adaptör ayarı, kullanıcı ayarı ya da işe atanan); eski işlerde yalnız iş modeli.
+    model: rc.get('model') ?? job.model ?? 'default',
     os: (runtime && OS_RE.exec(runtime.summary)?.[1]) || 'unknown',
     config,
     failure_source: failureSource({
@@ -185,6 +217,8 @@ export function jobMetrics(store: Store, job: Job, interventions = 0): JobMetric
       error: job.error,
       signals,
       declared: obs?.classes ?? [],
+      tagged,
+      structured: rc.get('structured') ?? null,
     }),
   };
 }

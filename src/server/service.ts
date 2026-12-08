@@ -1546,6 +1546,7 @@ export class AnaforService {
             endedAt: nowIso(),
           }),
         );
+        this.guard(() => this.store.appendEvent(j.id, 'failure_source', 'environment'));
         this.settleTask(j.taskId);
         notes.push(`${j.id} → failed (orphaned)`);
       }
@@ -1991,6 +1992,7 @@ export class AnaforService {
           endedAt: nowIso(),
         }),
       );
+      this.guard(() => this.store.appendEvent(job.id, 'failure_source', 'environment'));
       this.settleTask(job.taskId);
       throw new ServiceError('WORKER_UNAVAILABLE', s().runnerFailed((e as Error).message));
     }

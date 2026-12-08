@@ -102,8 +102,14 @@ export async function runJob(
   mkdirSync(artifactsDir, { recursive: true });
   const eventsFile = join(artifactsDir, 'events.jsonl');
 
-  const fail = (error: string, to: 'failed' | 'timed_out' | 'cancelled' = 'failed') => {
+  // `source`: Anafor'un kendi bildiği kesinti kaynağı (#110, #122; ölçüm). İleti metnine bağlı değildir.
+  const fail = (
+    error: string,
+    to: 'failed' | 'timed_out' | 'cancelled' = 'failed',
+    source?: 'sandbox' | 'authorization' | 'environment' | 'adapter',
+  ) => {
     store.appendEvent(job.id, 'error', error);
+    if (source) store.appendEvent(job.id, 'failure_source', source);
     tryTransition(() => store.transitionJob(job.id, to, { error, endedAt: nowIso() }));
     settleTask(store, job.taskId);
     const done = store.mustGetJob(job.id);
@@ -116,10 +122,15 @@ export async function runJob(
   }
 
   const adapter = adapters.get(job.worker);
-  if (!adapter) return fail(`Bilinmeyen işçi: ${job.worker}`);
+  if (!adapter) return fail(`Bilinmeyen işçi: ${job.worker}`, 'failed', 'adapter');
   // Ölçüm boyutları (#110, #122): çalışma yapılandırması. Kayıt hatası işi etkilemez.
   try {
-    const rc = { sandbox: adapter.capabilities().sandbox, ...(adapter.runtimeConfig?.() ?? {}) };
+    const caps = adapter.capabilities();
+    const rc = {
+      sandbox: caps.sandbox,
+      structured: caps.structuredOutput,
+      ...(adapter.runtimeConfig?.({ model: job.model, env: opts.env ?? process.env }) ?? {}),
+    };
     store.appendEvent(
       job.id,
       'runtime_config',
@@ -134,9 +145,10 @@ export async function runJob(
   // Korunan durum (#110): işten ÖNCE de denetlenir. Temel kayıtla uyuşmayan (ör. önceki bir işten
   // sonra arka planda değiştirilmiş) yetki ve ayar dosyalarıyla iş başlatılmaz.
   const protectedBase = ensureBaseline(store.paths.root);
-  if (!protectedBase) return fail(m().service.protectedNoBaseline);
+  if (!protectedBase) return fail(m().service.protectedNoBaseline, 'failed', 'authorization');
   const preDiff = diffProtected(protectedBase, snapshot(store.paths.root));
-  if (!diffEmpty(preDiff)) return fail(m().service.protectedMismatch(describeDiff(preDiff)));
+  if (!diffEmpty(preDiff))
+    return fail(m().service.protectedMismatch(describeDiff(preDiff)), 'failed', 'authorization');
 
   // Yeni worktree'de bağımlılık kurulumu (config: worktree_setup).
   const config = loadConfig(store.paths.root);
@@ -146,7 +158,7 @@ export async function runJob(
     (job.role === 'implementation' || job.role === 'test') &&
     adapter.capabilities().sandbox !== 'native'
   )
-    return fail(m().service.osSandboxRequired(job.worker));
+    return fail(m().service.osSandboxRequired(job.worker), 'failed', 'sandbox');
   const setup = config.worktree_setup;
   const failoverContinuation =
     job.parentJobId !== null && store.getJob(job.parentJobId)?.state === 'failed_over';
@@ -182,7 +194,8 @@ export async function runJob(
       `${r.stdout ?? ''}
 ${r.stderr ?? ''}`,
     );
-    if (r.status !== 0) return fail(`worktree_setup başarısız (${r.status}): ${setup}`);
+    if (r.status !== 0)
+      return fail(`worktree_setup başarısız (${r.status}): ${setup}`, 'failed', 'environment');
   }
 
   // Yerel şema zorlaması olmayan işçilere şema prompt'ta verilir; çıktı extractJson ile ayıklanır.
@@ -303,7 +316,7 @@ ${r.stderr ?? ''}`,
     handle =
       job.sessionRef && adapter.resume ? adapter.resume(spec, ctx) : adapter.start(spec, ctx);
   } catch (e) {
-    return fail(`Başlatma hatası: ${(e as Error).message}`);
+    return fail(`Başlatma hatası: ${(e as Error).message}`, 'failed', 'environment');
   }
   // Eklenti paketi kapısı (#109): işçide kapatılan izinli paketler bildirilir.
   const disabledBundles = (adapter as { lastDisabledBundles?: string[] }).lastDisabledBundles;
@@ -386,7 +399,7 @@ ${r.stderr ?? ''}`,
       worker: job.worker,
       detail: tampered,
     });
-    return fail(m().service.protectedTampered(tampered));
+    return fail(m().service.protectedTampered(tampered), 'failed', 'authorization');
   }
   if (streamError || !outcome) {
     // #110 A0: akış hatası da gözlenir (iş durumu çağıran tarafından güncellenir).
@@ -502,7 +515,11 @@ ${r.stderr ?? ''}`,
         }
       }
     }
-    return fail(`İşçi çıkış kodu ${outcome.exitCode}${lastError ? `: ${lastError}` : ''}`);
+    return fail(
+      `İşçi çıkış kodu ${outcome.exitCode}${lastError ? `: ${lastError}` : ''}`,
+      'failed',
+      'adapter',
+    );
   }
 
   if (!tryTransition(() => store.transitionJob(job.id, 'validating', { exitCode: 0 }))) {

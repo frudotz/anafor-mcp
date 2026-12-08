@@ -221,6 +221,20 @@ describe('başarısızlık kaynağı', () => {
     ).toBe('environment');
     expect(failureSource({ ...base, declared: ['tool-missing'] })).toBe('environment');
     expect(failureSource(base)).toBe('model');
+    // Kaynak etiketi (Anafor'un bildiği) ileti metninden önce; olay sinyalinden sonra.
+    const failed = { ...base, state: 'failed' as const, hasResult: false, error: 'x' };
+    expect(failureSource({ ...failed, tagged: 'sandbox' })).toBe('sandbox');
+    expect(failureSource({ ...failed, tagged: 'authorization' })).toBe('authorization');
+    expect(failureSource({ ...failed, tagged: 'adapter', signals: { network: 1 } })).toBe(
+      'environment',
+    );
+    expect(failureSource({ ...failed, tagged: 'bogus' })).toBe('unknown');
+    // Şema dışı çıktı: şemayı işçi zorlamıyorsa output.
+    const inv = { ...base, state: 'invalid_output' as const, hasResult: false };
+    expect(failureSource({ ...inv, structured: 'prompted' })).toBe('output');
+    expect(failureSource({ ...inv, structured: 'native' })).toBe('adapter');
+    // İşçi çıkış hatası sonuçtan önce gelir.
+    expect(failureSource({ ...base, state: 'failed', error: 'İşçi çıkış kodu 1' })).toBe('adapter');
     expect(failureSource({ ...base, state: 'failed', hasResult: false, error: '?' })).toBe(
       'unknown',
     );
@@ -356,21 +370,28 @@ describe('store üzerinden', () => {
       { ...base, id: 'a', state: 'needs_review', result: { status: 'partial' } },
       { ...base, id: 'b', state: 'merged', result: { status: 'completed' }, endedAt: null },
       { ...base, id: 'c', state: 'running', result: null },
+      { ...base, id: 'e', state: 'failed', result: null, error: 'Runner başlatılamadı' },
       { ...base, id: 'd', worker: 'director', state: 'merged', result: { status: 'completed' } },
     ];
     const fake = {
       paths: { root: t.dir, jobDir },
       listJobs: () => jobs,
       listEvents: (id: string) =>
-        id === 'b'
-          ? [
-              { type: 'runtime', summary: 'anafor 0.10.0 metrics=1 os=linux' },
-              { type: 'runtime_config', summary: 'sandbox=native windows_sandbox=n/a' },
-            ]
-          : [],
+        id === 'e'
+          ? [{ type: 'failure_source', summary: 'environment' }]
+          : id === 'b'
+            ? [
+                { type: 'runtime', summary: 'anafor 0.10.0 metrics=1 os=linux' },
+                {
+                  type: 'runtime_config',
+                  summary: 'sandbox=native structured=native model=gpt-x windows_sandbox=n/a',
+                },
+              ]
+            : [],
     } as unknown as Store;
     const ms = collectJobMetrics(fake);
-    expect(ms.map((x) => x.job_id)).toEqual(['a', 'b']);
+    expect(ms.map((x) => x.job_id)).toEqual(['a', 'b', 'e']);
+    expect(ms[2]).toMatchObject({ failure_source: 'environment', model: 'default' });
     expect(ms[0]).toMatchObject({
       cohort: 'historical',
       completed: false,
@@ -387,8 +408,8 @@ describe('store üzerinden', () => {
       cohort: 'current',
       version: '0.10.0',
       os: 'linux',
-      config: 'sandbox=native windows_sandbox=n/a',
-      model: 'default',
+      config: 'sandbox=native structured=native windows_sandbox=n/a',
+      model: 'gpt-x',
       completed: true,
       accepted: true,
       signals: null,

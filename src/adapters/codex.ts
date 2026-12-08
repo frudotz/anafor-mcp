@@ -474,11 +474,15 @@ export class CodexAdapter implements WorkerAdapter {
     return result;
   }
 
-  runtimeConfig(): Record<string, string> {
+  runtimeConfig(ctx: { model: string | null; env: NodeJS.ProcessEnv }): Record<string, string> {
+    // Çalıştırmayla aynı kaynak: işçi ortamındaki Codex kullanıcı ayarı (yalnız model ve sandbox).
+    const cfg = readCodexUserConfig(ctx.env);
+    const custom = Boolean(cfg.model_provider && cfg.model_provider !== 'openai');
     return {
+      model: ctx.model || (custom ? 'provider-default' : (cfg.model ?? 'codex-default')),
       windows_sandbox:
         this.platform === 'win32'
-          ? (this.windowsSandbox ?? readCodexWindowsSandbox() ?? 'default')
+          ? (this.windowsSandbox ?? cfg.windowsSandbox ?? 'default')
           : 'n/a',
       user_config: this.userConfig,
     };

@@ -181,6 +181,10 @@ export class GeminiAdapter implements WorkerAdapter {
     return { available: true, version: v, authOk: true };
   }
 
+  runtimeConfig(ctx: { model: string | null }): Record<string, string> {
+    return { model: ctx.model ?? this.opts.model ?? 'gemini-default' };
+  }
+
   capabilities(): WorkerCapabilities {
     return {
       roles: ['implementation', 'review', 'analysis', 'test'],
@@ -321,6 +325,10 @@ export class AntigravityAdapter implements WorkerAdapter {
     if (models && !models.includes(model))
       return { available: false, reason: m().adapters.agyModelUnknown(model) };
     return { available: true, version: v, authOk: true };
+  }
+
+  runtimeConfig(ctx: { model: string | null }): Record<string, string> {
+    return { model: ctx.model ?? this.opts.model ?? DEFAULT_AGY_MODEL };
   }
 
   capabilities(): WorkerCapabilities {
