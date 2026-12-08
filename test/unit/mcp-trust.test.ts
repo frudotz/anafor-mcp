@@ -43,8 +43,7 @@ describe('güvenilir MCP kaydı', () => {
     writeFileSync(join(src, 'server.js'), 'console.log(1)');
     writeFileSync(join(src, 'package.json'), '{"version":"1.0.0"}');
     writeFileSync(join(src, 'node_modules', 'dep', 'index.js'), 'module.exports = 1');
-    exe = join(t.dir, 'bin', 'runner.cmd');
-    mkdirSync(join(t.dir, 'bin'));
+    exe = join(src, 'runner.cmd');
     writeFileSync(exe, 'echo run');
   });
   afterEach(() => t.cleanup());
@@ -175,7 +174,7 @@ describe('iş akışı', () => {
       const src = join(t.dir, 'srv');
       mkdirSync(src);
       writeFileSync(join(src, 'server.js'), '1');
-      const exe = join(t.dir, 'runner.cmd');
+      const exe = join(src, 'runner.cmd');
       writeFileSync(exe, 'x');
       trustServer({
         root: project,
@@ -245,8 +244,7 @@ describe('inceleme bulguları (#133)', () => {
     mkdirSync(join(src, 'node_modules'), { recursive: true });
     writeFileSync(join(src, 'server.js'), 'console.log(1)');
     writeFileSync(join(project, 'lib', 'index.js'), 'module.exports = 1');
-    exe = join(t.dir, 'bin', 'runner.cmd');
-    mkdirSync(join(t.dir, 'bin'));
+    exe = join(src, 'runner.cmd');
     writeFileSync(exe, 'echo run');
   });
   afterEach(() => t.cleanup());
@@ -278,11 +276,13 @@ describe('inceleme bulguları (#133)', () => {
     expect(trustedGrants(project, 'review', env).rejected[0]!.reason).toMatch(/değişti/);
   });
 
-  it('H2: satır içi kod, paket çalıştırıcı ve kaynağa bağlı olmayan komut reddedilir', () => {
-    expect(() => trust({ command: ['node', '-e', 'payload'] })).toThrow(/satır içi/);
-    expect(() => trust({ command: [exe, '--eval=x', 'server.js'] })).toThrow(/satır içi/);
+  it('H2: yapısal izin listesi: paket çalıştırıcı, sarmalayıcı ve kaynağa bağlı olmayan komut reddedilir', () => {
     expect(() => trust({ command: ['npx', 'some-mcp'] })).toThrow(/paket çalıştırıcı/);
-    expect(() => trust({ command: [exe] })).toThrow(/kaynağa bağlı değil/);
+    expect(() => trust({ command: ['node', '-e', 'payload'] })).toThrow(/komut yapısı/);
+    expect(() => trust({ command: ['env', 'node', '-e', 'x', 'server.js'] })).toThrow(
+      /komut yapısı/,
+    );
+    expect(() => trust({ command: ['node', join(t.dir, 'elsewhere.js')] })).toThrow(/komut yapısı/);
     expect(readTrust(env)).toEqual([]);
   });
 
@@ -348,8 +348,7 @@ describe('düşük seviye bulgular (#133 takip)', () => {
     mkdirSync(src, { recursive: true });
     writeFileSync(join(src, 'server.js'), 'console.log(1)');
     writeFileSync(join(project, '.env'), 'NODE_OPTIONS=--require ./x.js');
-    exe = join(t.dir, 'bin', 'runner.cmd');
-    mkdirSync(join(t.dir, 'bin'));
+    exe = join(src, 'runner.cmd');
     writeFileSync(exe, 'echo run');
   });
   afterEach(() => t.cleanup());
@@ -365,32 +364,28 @@ describe('düşük seviye bulgular (#133 takip)', () => {
       ...o,
     });
 
-  it('L2: --flag=yol değeri proje içindeyse ret; ortam dosyası ve birleşik bayraklar ret', () => {
+  it('L2 ve #135: --flag=yol proje içindeyse ret; yorumlayıcıda betikten önce bayrak olamaz', () => {
     expect(() =>
       trust({ command: [exe, `--config=${join(project, '.env')}`, 'server.js'] }),
     ).toThrow(/proje içinde/);
-    expect(() => trust({ command: [exe, '--env-file=x.env', 'server.js'] })).toThrow(/satır içi/);
-    expect(() => trust({ command: ['python3', '-Ic', 'print(1)', 'server.js'] })).toThrow(
-      /satır içi/,
-    );
-    expect(() => trust({ command: ['python', '-X', 'dev', 'server.js'] })).toThrow(/satır içi/);
-    // Sıradan uzun tek tireli seçenekler etkilenmez.
-    expect(trust({ command: [exe, '-verbose', 'server.js'] }).name).toBe('probe');
-    // Yorumlayıcılarda (#135 LOW-1/2): ekli değerler, uzun kümeler ve kabuklar.
     for (const c of [
+      ['python3', '-Ic', 'print(1)', 'server.js'],
       ['python', '-cimport os', 'server.js'],
       ['python3.12', '-mjson.tool', 'server.js'],
-      ['python', '-IsBuc', 'x', 'server.js'],
+      ['perl', '-MEvil', 'server.js'],
+      ['php', '-d', 'auto_prepend_file=x', 'server.js'],
       ['pwsh', '-Command', 'x', 'server.js'],
+      ['node', '--env-file=x.env', 'server.js'],
       ['cmd', '/c', 'x', 'server.js'],
-      ['node', '--EVAL=1', 'server.js'],
+      ['nice', 'node', 'server.js'],
+      ['java', '-javaagent:x.jar', 'server.js'],
     ])
-      expect(() => trust({ command: c })).toThrow(/satır içi/);
-    // Sıkılaştırma bayrakları ve yorumlayıcı olmayan dosyaların tek tireli seçenekleri serbest.
-    expect(() => trust({ command: ['python', '-E', '-I', '-B', 'server.js'] })).not.toThrow(
-      /satır içi/,
+      expect(() => trust({ command: c })).toThrow(/komut yapısı/);
+    // Betikten sonraki argümanlar betiğe aittir; kaynaktaki dosyanın seçenekleri serbest.
+    expect(() => trust({ command: ['node', 'server.js', '-e', '--eval=x'] })).not.toThrow(
+      /komut yapısı/,
     );
-    expect(trust({ command: [exe, '-port', '8080', '-dir', 'x', 'server.js'] }).name).toBe('probe');
+    expect(trust({ command: [exe, '-port', '8080', '--eval=x'] }).name).toBe('probe');
   });
 
   it('L4: projenin atasını gösteren bağ reddedilir (proje dosyaları özetlenmez)', () => {
@@ -399,7 +394,7 @@ describe('düşük seviye bulgular (#133 takip)', () => {
   });
 
   it.runIf(process.platform === 'win32')('L1: PATH anahtarı büyük/küçük harf duyarsız', () => {
-    const lower: NodeJS.ProcessEnv = { ANAFOR_HOME: env.ANAFOR_HOME, path: join(t.dir, 'bin') };
+    const lower: NodeJS.ProcessEnv = { ANAFOR_HOME: env.ANAFOR_HOME, path: src };
     expect(resolveExecutable('runner', src, lower)).toBe(realpathSync(exe));
   });
 });

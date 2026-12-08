@@ -73,28 +73,14 @@ const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** Araç adı TOML anahtarına doğrudan girer: nokta ve tırnak yok. */
 const TOOL = /^[A-Za-z0-9_-]{1,128}$/;
 const ROLES: readonly Role[] = ['implementation', 'review', 'analysis', 'test'];
-/** Satır içi kod, modül ya da ortam dosyası yükleyen uzun bayraklar (her komutta, harf duyarsız). */
-const INLINE_LONG = new Set([
-  '--eval',
-  '--print',
-  '--command',
-  '--require',
-  '--import',
-  '--loader',
-  '--experimental-loader',
-  '--env-file',
-  '--env-file-if-exists',
-  '--encodedcommand',
-]);
 /**
- * Yorumlayıcılar ve kabuklar (#133 takip LOW-1/2): kısa bayrak kuralları yalnız bunlarda uygulanır.
- * Baştaki harf dizisinde `c`, `e`, `m`, `p`, `r` ya da `X` varsa (`-c`, `-cimport…`, `-mjson.tool`,
- * `-IsBuc`, `-Xdev`, `-Command`) ret; büyük harf duyarlıdır (Python `-E`, `-I`, `-B` serbest).
- * Diğer çalıştırılabilir dosyaların tek tireli seçenekleri (`-port`, `-dir`) etkilenmez.
+ * Bilinen yorumlayıcı ve kabuklar (#135 incelemesi): yalnız `<yorumlayıcı> <kaynaktaki betik> [betik
+ * argümanları]` biçiminde kabul edilir. Betikten önce hiçbir bayrak olamaz; betikten sonraki
+ * argümanlar betiğe aittir. Bu yapısal izin listesi bayrak tablolarının yerine geçer (`-e`, `-M`,
+ * `-d auto_prepend_file`, `-javaagent:` gibi her yorumlayıcıya özgü yollar tek kuralla kapanır).
  */
 const INTERPRETER =
-  /^(?:node|nodejs|python|pythonw|py|ruby|perl|php|deno|lua|luajit|julia|rscript|pwsh|powershell|bash|sh|zsh|dash|ksh|fish|cmd)(?:[\d.]*)$/;
-const INLINE_SHORT = /^-[A-Za-z]*[cemprX]/;
+  /^(?:node|nodejs|python|pythonw|py|ruby|perl|php|lua|luajit|julia|rscript|pwsh|powershell|bash|sh|zsh|dash|ksh|fish)(?:[\d.]*)$/;
 /** Çalışma anında paket indiren/çalıştıran araçlar: içerik özete girmez. */
 const RUNNERS = new Set([
   'npx',
@@ -341,7 +327,14 @@ function measure(command: string[], sourceDir: string, root: string, env?: NodeJ
   };
 }
 
-/** Komut taranan kaynağa bağlı mı: satır içi kod ve paket çalıştırıcılar reddedilir. */
+/**
+ * Komut yapısal olarak taranan kaynağa bağlı mı (#135 incelemesi, yapısal izin listesi):
+ * - çalıştırılabilir dosya kaynak dizinde (ör. derlenmiş sunucu ya da `server.cmd`); ya da
+ * - bilinen bir yorumlayıcı ve HEMEN ardından kaynak dizindeki betik (`node server.js --port 1`).
+ * Kaynaktaki dosya bir yorumlayıcıysa (ör. paketlenmiş `node`) aynı betik kuralı uygulanır.
+ * Sarmalayıcılar (`env`, `nice`, `timeout`, `cmd /c`…), betikten önceki bayraklar ve listede
+ * olmayan yorumlayıcılar reddedilir; bunlar kaynakta bir başlatıcı betikle kullanılabilir.
+ */
 function commandProblem(
   command: string[],
   sourceDir: string,
@@ -352,27 +345,16 @@ function commandProblem(
     .replace(/\.(exe|cmd|bat|com|ps1)$/, '');
   if (RUNNERS.has(head))
     return `paket çalıştırıcı (${head}) güvenilir kayda uygun değil: çalışma anında indirilen kod özete girmez`;
-  const interp = INTERPRETER.test(head);
-  const flag = command.slice(1).find((arg) => {
-    const k = arg.split('=')[0]!;
-    if (k.startsWith('--')) return INLINE_LONG.has(k.toLowerCase());
-    if (!interp) return false;
-    if (head === 'cmd') return /^\/[ck]/i.test(k);
-    return INLINE_SHORT.test(k);
-  });
-  if (flag) return `satır içi kod ya da modül bayrağı (${flag}) güvenilir kayda uygun değil`;
   const exe = resolveExecutable(command[0]!, sourceDir, env);
-  const script = command
-    .slice(1)
-    .filter((a) => !a.startsWith('-'))
-    .map((a) => resolve(sourceDir, a))
-    .find((p) => existsSync(p) && statSync(p).isFile());
-  const tied =
-    (exe && inside(sourceDir, realpathSync(exe))) ||
-    (script && inside(sourceDir, realpathSync(script)));
-  return tied
-    ? null
-    : 'komut taranan kaynağa bağlı değil: çalıştırılabilir dosya ya da betik kaynak dizinde olmalı';
+  const inSource = (p: string) => existsSync(p) && inside(sourceDir, realpathSync(p));
+  if (INTERPRETER.test(head)) {
+    const first = command[1];
+    const script = first && !first.startsWith('-') ? resolve(sourceDir, first) : null;
+    if (script && existsSync(script) && statSync(script).isFile() && inSource(script)) return null;
+    return `komut yapısı uygun değil: ${head} ardından ilk argüman olarak kaynak dizindeki betik gelmeli (betikten önce bayrak olamaz)`;
+  }
+  if (exe && inSource(exe)) return null;
+  return 'komut yapısı uygun değil: çalıştırılabilir dosya kaynak dizinde olmalı ya da bilinen bir yorumlayıcı kaynak dizindeki betiği çalıştırmalı (sarmalayıcılar kabul edilmez)';
 }
 
 export interface TrustInput {
