@@ -439,7 +439,7 @@ Dosyalar sonradan değişirse eklenti yeniden taranmadan çalışmaz. MCP sunucu
 }
 ```
 
-`extensions.capabilities.mode: "advise"` her yeni dağıtımda saf ve deterministik bir çözümleyici çalıştırır (LLM ve ağ yok) ve kararı (`enabled`, `disabled`, `gated`, adla anma önerisi) `capabilities` iş olayına yazar. Davranış değişmez. Varsayılan `off`: çözümleyici hiç çalışmaz. Uygulama modu (`enforce`), ADR-0022'deki net yarar kuralı benchmark ile doğrulanınca eklenecek.
+`extensions.capabilities.mode: "advise"` her yeni dağıtımda saf ve deterministik bir çözümleyici çalıştırır (LLM ve ağ yok) ve kararı (`enabled`, `disabled`, `gated`, adla anma önerisi) `capabilities` iş olayına yazar. Davranış değişmez. Varsayılan `off`: çözümleyici hiç çalışmaz. Anahtar sözcükler tam sözcük ve Türkçe büyük/küçük harf kurallarıyla eşleşir. Yol imzaları `.uzantı` (sonek), `dizin/` (önek) ya da yol bileşeni olarak eşleşir. Depodan gelen profiller dağıtımı yavaşlatmasın diye girdiler sınırlıdır: imza başına 64 anahtar sözcük (2–64 karakter), profil başına 32 imza, metnin ilk 20.000 karakteri. Geçersiz profiller atlanır ve olayda `invalid` olarak görünür. `--kind bundle` her zaman kullanıcı kaydını kullanır. Yöneticinin açık isteği bu dilimde kapıyı yalnız raporda geçer; uygulama modunda `approval` kapısı kullanıcı onayı isteyecek. Uygulama modu (`enforce`), #108'deki net yarar kuralı benchmark ile doğrulanınca eklenecek.
 
 **Eklenti paketleri (#109).** Claude Code marketplace eklentileri skill, ajan, hook ve MCP sunucusu taşır. `anafor ext adopt-bundle <ad@marketplace>` kurulu paketi yerinde tarar ve geçerse kullanıcı kaydına `kind: bundle` olarak yazar (içerik özeti, hızlı özet, sürüm, bileşen sayımı). Tarama sırasında içerik değişirse kayıt yapılmaz.
 

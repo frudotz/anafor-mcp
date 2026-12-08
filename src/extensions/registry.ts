@@ -40,7 +40,7 @@ export interface ExtensionEntry {
   command?: string[];
   /** Paket (#109): hızlı özet (yol + boyut + mtime), sürüm, sağlayıcı, bileşen sayımı. */
   quick_digest?: string;
-  /** Yetenek profili (#108, ADR-0022): maliyet, yarar, görev imzaları. Yeniden taramada korunur. */
+  /** Yetenek profili (#108): maliyet, yarar, görev imzaları. Yeniden taramada korunur. */
   capability?: CapabilityProfile;
   /** Paket (#109): kurulum başına özetler. */
   installs?: BundleInstall[];
@@ -106,11 +106,46 @@ export function readRegistry(
 
 export function upsertEntry(root: string, e: ExtensionEntry, env?: NodeJS.ProcessEnv): void {
   const all = readRegistry(e.scope, root, env);
-  const old = all.find((x) => x.name === e.name && x.kind === e.kind);
-  const list = all.filter((x) => x !== old);
+  const same = (x: ExtensionEntry) => x.name === e.name && x.kind === e.kind;
+  const old = all.find(same);
+  const list = all.filter((x) => !same(x));
   // Yeniden taramada yetenek profili korunur; içerik değiştiyse ölçüm bayat sayılır.
   list.push(!e.capability && old?.capability ? { ...e, capability: old.capability } : e);
-  const f = regFile(e.scope, root, env);
+  writeList(e.scope, root, list, env);
+}
+
+/**
+ * Yalnız yetenek profilini değiştirir (#108). Tek atomik yazım; kayıt `scope` alanı dosyadaki
+ * değerden değil, okunan kapsamdan gelir (depodaki kayıt kullanıcı kaydına taşınamaz).
+ */
+export function setCapability(
+  root: string,
+  scope: ExtensionScope,
+  kind: ExtensionKind,
+  name: string,
+  capability: CapabilityProfile | undefined,
+  env?: NodeJS.ProcessEnv,
+): boolean {
+  const list = readRegistry(scope, root, env);
+  let found = false;
+  const next = list.map((x) => {
+    if (x.name !== name || x.kind !== kind) return x;
+    found = true;
+    const { capability: _old, ...restE } = x;
+    void _old;
+    return capability ? { ...restE, scope, capability } : { ...restE, scope };
+  });
+  if (found) writeList(scope, root, next, env);
+  return found;
+}
+
+function writeList(
+  scope: ExtensionScope,
+  root: string,
+  list: ExtensionEntry[],
+  env?: NodeJS.ProcessEnv,
+): void {
+  const f = regFile(scope, root, env);
   mkdirSync(join(f, '..'), { recursive: true });
   // Atomik yazım: yarım dosya okunmaz.
   const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;

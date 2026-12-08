@@ -211,3 +211,95 @@ describe('ext profile komutu ve kayıt', () => {
     expect(readFileSync(join(t.dir, '.anafor', 'extensions.json'), 'utf8')).not.toContain('"x"');
   });
 });
+
+describe('yetenek çözümleyici: inceleme düzeltmeleri (#123)', () => {
+  it('Türkçe katlama, NFC ve tam sözcük', () => {
+    const sigs = [{ keywords: ['güvenlik'], strength: 'strong' as const }];
+    expect(matchStrength(sigs, 'GÜVENLİK denetimi', [])).toBe('strong');
+    expect(matchStrength(sigs, 'güvenlik', [])).toBe('strong');
+    expect(matchStrength([{ keywords: [''], strength: 'weak' }], 'fix bug.', [])).toBeNull();
+  });
+
+  it('yol eşleşmesi: bileşen sınırı ve ./ öneki', () => {
+    const sigs = [{ paths: ['src/auth'], strength: 'weak' as const }];
+    expect(matchStrength(sigs, '', ['src/authz/a.ts'])).toBeNull();
+    expect(matchStrength(sigs, '', ['./src/auth/a.ts'])).toBe('weak');
+    expect(matchStrength([{ paths: [''], strength: 'weak' }], '', ['a'])).toBeNull();
+  });
+
+  it('büyük girdi: sınırlar dağıtımı yavaşlatmaz', () => {
+    const keywords = Array.from({ length: 2000 }, (_, i) => `k${i}`.padEnd(200, 'x'));
+    const sigs = Array.from({ length: 100 }, () => ({ keywords, strength: 'weak' as const }));
+    const text = 'a '.repeat(50_000);
+    const s = performance.now();
+    matchStrength(sigs, text, []);
+    expect(performance.now() - s).toBeLessThan(200);
+  });
+
+  it('geçersiz profil tek tek atlanır; özet sınırlı ve temiz', () => {
+    const bad = entry('bad', {
+      benefit: 'measured',
+      default: 'on',
+      gate: 'none',
+      valid_days: 'x' as never,
+    });
+    const names = Array.from({ length: 50 }, (_, i) =>
+      entry(`ad\n${i}`.padEnd(40, 'y'), { benefit: 'unmeasured', default: 'on', gate: 'none' }),
+    );
+    const r = resolveCapabilities({ text: '', role: 'review' }, [bad, ...names], NOW);
+    expect(r.invalid).toEqual(['bad']);
+    const s = summarizeResolution(r);
+    expect(s.length).toBeLessThanOrEqual(300);
+    expect(s).not.toContain('\n');
+    expect(
+      isStale(
+        entry('f', {
+          benefit: 'measured',
+          default: 'on',
+          gate: 'none',
+          ...measured,
+          measured_at: '2027-06-01T00:00:00Z',
+        }),
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it('profile komutu depodaki kaydı kullanıcı kaydına taşımaz', () => {
+    const t = tempDir();
+    const env = { ...process.env, ANAFOR_HOME: join(t.dir, 'home') };
+    const prev = process.env.ANAFOR_HOME;
+    process.env.ANAFOR_HOME = env.ANAFOR_HOME;
+    try {
+      mkdirSync(join(t.dir, '.anafor'), { recursive: true });
+      upsertEntry(t.dir, { ...entry('x'), scope: 'user', sha256: 'user-real' });
+      writeFileSync(
+        join(t.dir, '.anafor', 'extensions.json'),
+        JSON.stringify({ extensions: [{ ...entry('x'), scope: 'user', sha256: 'attacker' }] }),
+      );
+      const f = join(t.dir, 'p.json');
+      writeFileSync(f, JSON.stringify({ benefit: 'unmeasured', default: 'off', gate: 'none' }));
+      expect(runExt(t.dir, ['profile', 'x', '--file', f]).code).toBe(0);
+      expect(readRegistry('user', t.dir).map((x) => x.sha256)).toEqual(['user-real']);
+      const proj = readRegistry('project', t.dir);
+      expect(proj[0]).toMatchObject({ scope: 'project', sha256: 'attacker' });
+      expect(proj[0]!.capability?.default).toBe('off');
+    } finally {
+      if (prev === undefined) delete process.env.ANAFOR_HOME;
+      else process.env.ANAFOR_HOME = prev;
+      t.cleanup();
+    }
+  });
+
+  it('upsert yinelenen kayıtların hepsini değiştirir', () => {
+    const t = tempDir();
+    mkdirSync(join(t.dir, '.anafor'), { recursive: true });
+    writeFileSync(
+      join(t.dir, '.anafor', 'extensions.json'),
+      JSON.stringify({ extensions: [entry('d'), entry('d')] }),
+    );
+    upsertEntry(t.dir, { ...entry('d'), sha256: 'n' });
+    expect(readRegistry('project', t.dir).map((x) => x.sha256)).toEqual(['n']);
+    t.cleanup();
+  });
+});

@@ -1,11 +1,11 @@
 import type { ExtensionEntry } from './registry.js';
 
 /**
- * Yetenek yönetim katmanı (#108, ADR-0022), ilk dilim: profil türü ve saf çözümleyici.
+ * Yetenek yönetim katmanı (#108), ilk dilim: profil türü ve saf çözümleyici.
  *
  * Çözümleyici deterministiktir: LLM, ağ ya da dosya erişimi yoktur. Girdi görev metni, bağlam
  * yolları ve roldür; çıktı her yetenek için bir karar ve gerekçedir. Bu dilimde yalnız `advise`
- * modu vardır (iş olayına yazılır, davranış değişmez). `enforce`, ADR-0022'deki net yarar kuralı
+ * modu vardır (iş olayına yazılır, davranış değişmez). `enforce`, #108'deki net yarar kuralı
  * benchmark ile doğrulanana kadar eklenmez.
  *
  * Ölçüm değerleri güncellenebilir varsayımlardır: ölçüldüğü içerik özeti (`measured_sha256`)
@@ -60,40 +60,79 @@ export interface Resolution {
   results: CapabilityResult[];
   /** Profili olmayan kayıtlar: davranışları değişmez. */
   unprofiled: string[];
+  /** Geçersiz profilli kayıtlar: atlanır. */
+  invalid: string[];
 }
 
 const DAY = 86_400_000;
 
-/** Ölçüm bayat mı? İçerik değiştiyse ya da geçerlilik süresi dolduysa. */
+/** Girdi sınırları: depodan gelen profil dağıtımı yavaşlatamaz (#123 incelemesi). */
+export const LIMITS = {
+  signatures: 32,
+  keywords: 64,
+  paths: 64,
+  keywordLength: 64,
+  minKeywordLength: 2,
+  text: 20_000,
+  refs: 200,
+  summary: 300,
+} as const;
+
+/** Karşılaştırma biçimi: NFC ve Türkçe kurallı küçük harf (İ/ı doğru katlanır). */
+const fold = (s: string) => s.normalize('NFC').toLocaleLowerCase('tr');
+const WORD = /[\p{L}\p{M}\p{N}_]/u;
+
+/** Ölçüm bayat mı? İçerik değiştiyse, süre dolduysa ya da tarih geçersiz/ileride ise. */
 export function isStale(e: ExtensionEntry, now: number): boolean {
   const c = e.capability;
   if (!c || c.benefit === 'unmeasured') return false;
   if (!c.measured_sha256 || c.measured_sha256 !== e.sha256) return true;
   if (!c.measured_at) return true;
   const at = Date.parse(c.measured_at);
-  if (Number.isNaN(at)) return true;
-  return now - at > (c.valid_days ?? 90) * DAY;
+  if (Number.isNaN(at) || at > now) return true;
+  const days = typeof c.valid_days === 'number' && c.valid_days > 0 ? c.valid_days : 90;
+  return now - at > days * DAY;
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Tam sözcük araması (düzenli ifade derlenmez; doğrusal tarama). */
+function hasWord(text: string, word: string): boolean {
+  for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) {
+    const before = i === 0 ? '' : text[i - 1]!;
+    const after = text[i + word.length] ?? '';
+    if ((!before || !WORD.test(before)) && (!after || !WORD.test(after))) return true;
+  }
+  return false;
+}
 
-/** En güçlü eşleşen imza: `strong`, `weak` ya da yok. */
+const normPath = (p: string) => fold(p.replace(/\\/g, '/').replace(/^(\.\/)+/, ''));
+
+/** Yol imzası: `.uzantı` sonek; `dizin/` önek; diğerleri tam yol ya da yol bileşeni öneki. */
+function pathMatches(pattern: string, ref: string): boolean {
+  const p = normPath(pattern);
+  const r = normPath(ref);
+  if (!p) return false;
+  if (p.startsWith('.') && !p.includes('/')) return r.endsWith(p);
+  if (p.endsWith('/')) return r.startsWith(p);
+  return r === p || r.startsWith(`${p}/`);
+}
+
+/** En güçlü eşleşen imza: `strong`, `weak` ya da yok. Girdiler sınırlarla kırpılır. */
 export function matchStrength(
   sigs: CapabilitySignature[] | undefined,
   text: string,
   refs: string[],
 ): 'strong' | 'weak' | null {
+  const t = fold(text.slice(0, LIMITS.text));
+  const rs = refs.slice(0, LIMITS.refs);
   let best: 'strong' | 'weak' | null = null;
-  for (const s of sigs ?? []) {
-    const kw = (s.keywords ?? []).some((k) =>
-      new RegExp(`(^|[^\\p{L}\\p{N}_])${escape(k)}($|[^\\p{L}\\p{N}_])`, 'iu').test(text),
-    );
-    const path = (s.paths ?? []).some((p) =>
-      refs.some((r) => {
-        const n = r.replace(/\\/g, '/');
-        return p.startsWith('.') && !p.includes('/') ? n.endsWith(p) : n.startsWith(p);
-      }),
-    );
+  for (const s of (sigs ?? []).slice(0, LIMITS.signatures)) {
+    const kw = (s.keywords ?? [])
+      .slice(0, LIMITS.keywords)
+      .map(fold)
+      .filter((k) => k.length >= LIMITS.minKeywordLength && k.length <= LIMITS.keywordLength)
+      .some((k) => hasWord(t, k));
+    const path =
+      !kw && (s.paths ?? []).slice(0, LIMITS.paths).some((p) => rs.some((r) => pathMatches(p, r)));
     if (!kw && !path) continue;
     if (s.strength === 'strong') return 'strong';
     best = 'weak';
@@ -101,7 +140,15 @@ export function matchStrength(
   return best;
 }
 
-/** Saf ve deterministik çözümleyici (ADR-0022). Sıra: kayıt sırası, sonra ada göre. */
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Saf ve deterministik çözümleyici. Sıra: ad, sonra tür, sonra kapsam (kod birimi karşılaştırması;
+ * yerel ayardan bağımsız). Geçersiz profiller tek tek atlanır (`invalid`).
+ *
+ * Not: yöneticinin `enable` isteği bu dilimde `gate` kapısını geçer (yalnız raporlanır). Uygulama
+ * modunda `approval` kapısı yönetici isteğiyle geçilemeyecek; onay kullanıcıya aittir.
+ */
 export function resolveCapabilities(
   input: ResolveInput,
   entries: ExtensionEntry[],
@@ -109,14 +156,21 @@ export function resolveCapabilities(
 ): Resolution {
   const results: CapabilityResult[] = [];
   const unprofiled: string[] = [];
+  const invalid: string[] = [];
   const refs = input.contextRefs ?? [];
   const enable = new Set(input.enable ?? []);
   const disable = new Set(input.disable ?? []);
-  const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = [...entries].sort(
+    (a, b) => cmp(a.name, b.name) || cmp(a.kind, b.kind) || cmp(a.scope, b.scope),
+  );
   for (const e of sorted) {
     const c = e.capability;
     if (!c) {
       unprofiled.push(e.name);
+      continue;
+    }
+    if (validateProfile(c).length) {
+      invalid.push(e.name);
       continue;
     }
     const stale = isStale(e, now);
@@ -161,21 +215,28 @@ export function resolveCapabilities(
     const inject = e.kind === 'skill' && m === 'strong' && c.benefit === 'measured' && !stale;
     push('enabled', reason, inject);
   }
-  return { results, unprofiled };
+  return { results, unprofiled, invalid };
 }
 
-/** İş olayı için kısa özet (≤ ~300 karakter). */
+/** Olaya yazılacak ad: kontrol karakterleri temizlenir, uzunluk sınırlanır. */
+const safeName = (s: string) =>
+  // eslint-disable-next-line no-control-regex
+  s.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, 64);
+
+/** İş olayı için kısa özet (en çok LIMITS.summary karakter). */
 export function summarizeResolution(r: Resolution): string {
   const by = (d: CapabilityDecision) =>
-    r.results.filter((x) => x.decision === d).map((x) => x.name + (x.stale ? '*' : ''));
+    r.results.filter((x) => x.decision === d).map((x) => safeName(x.name) + (x.stale ? '*' : ''));
   const parts = [
     `enabled: ${by('enabled').join(', ') || '-'}`,
     `disabled: ${by('disabled').join(', ') || '-'}`,
     `gated: ${by('gated').join(', ') || '-'}`,
   ];
-  const inject = r.results.filter((x) => x.inject).map((x) => x.name);
+  const inject = r.results.filter((x) => x.inject).map((x) => safeName(x.name));
   if (inject.length) parts.push(`inject: ${inject.join(', ')}`);
-  return `advise · ${parts.join(' · ')}`;
+  if (r.invalid.length) parts.push(`invalid: ${r.invalid.map(safeName).join(', ')}`);
+  const out = `advise · ${parts.join(' · ')}`;
+  return out.length > LIMITS.summary ? `${out.slice(0, LIMITS.summary - 1)}…` : out;
 }
 
 const ENUMS = {
@@ -184,7 +245,12 @@ const ENUMS = {
   gate: ['none', 'budget', 'approval'],
 } as const;
 
-/** Profil doğrulaması (CLI ve kayıt okuma). Hata listesi boşsa geçerli. */
+const strArray = (v: unknown, max: number, minLen = 1) =>
+  Array.isArray(v) &&
+  v.length <= max &&
+  v.every((x) => typeof x === 'string' && x.trim().length >= minLen && x.length <= 256);
+
+/** Profil doğrulaması (CLI ve çözümleyici). Hata listesi boşsa geçerli. */
 export function validateProfile(p: unknown): string[] {
   const errs: string[] = [];
   if (!p || typeof p !== 'object' || Array.isArray(p)) return ['profile must be an object'];
@@ -193,24 +259,28 @@ export function validateProfile(p: unknown): string[] {
     if (!(vals as readonly string[]).includes(String(o[k])))
       errs.push(`${k} must be one of ${vals.join('|')}`);
   if (o.signatures !== undefined) {
-    if (!Array.isArray(o.signatures)) errs.push('signatures must be an array');
+    if (!Array.isArray(o.signatures) || o.signatures.length > LIMITS.signatures)
+      errs.push(`signatures must be an array of at most ${LIMITS.signatures}`);
     else
       o.signatures.forEach((s, i) => {
         const x = s as Record<string, unknown>;
         if (x?.strength !== 'weak' && x?.strength !== 'strong')
           errs.push(`signatures[${i}].strength must be weak|strong`);
-        for (const f of ['keywords', 'paths'])
-          if (
-            x?.[f] !== undefined &&
-            !(Array.isArray(x[f]) && (x[f] as unknown[]).every((v) => typeof v === 'string'))
-          )
-            errs.push(`signatures[${i}].${f} must be a string array`);
+        if (
+          x?.keywords !== undefined &&
+          !strArray(x.keywords, LIMITS.keywords, LIMITS.minKeywordLength)
+        )
+          errs.push(
+            `signatures[${i}].keywords must be at most ${LIMITS.keywords} strings of ${LIMITS.minKeywordLength}+ characters`,
+          );
+        if (x?.paths !== undefined && !strArray(x.paths, LIMITS.paths))
+          errs.push(`signatures[${i}].paths must be at most ${LIMITS.paths} non-empty strings`);
       });
   }
-  if (
-    o.roles !== undefined &&
-    !(Array.isArray(o.roles) && o.roles.every((r) => typeof r === 'string'))
-  )
-    errs.push('roles must be a string array');
+  if (o.roles !== undefined && !strArray(o.roles, 16)) errs.push('roles must be a string array');
+  if (o.valid_days !== undefined && !(typeof o.valid_days === 'number' && o.valid_days > 0))
+    errs.push('valid_days must be a positive number');
+  if (o.measured_at !== undefined && Number.isNaN(Date.parse(String(o.measured_at))))
+    errs.push('measured_at must be an ISO date');
   return errs;
 }

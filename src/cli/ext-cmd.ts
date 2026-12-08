@@ -4,19 +4,12 @@ import {
   checkExtensions,
   readRegistry,
   removeEntry,
-  upsertEntry,
-  type ExtensionEntry,
+  setCapability,
 } from '../extensions/registry.js';
 import { findSkillspector, type ScanResult } from '../extensions/skillspector.js';
 import { m } from '../i18n/index.js';
 import { readFileSync } from 'node:fs';
 import { validateProfile, type CapabilityProfile } from '../extensions/capabilities.js';
-
-/** Profil yazımı: kayıt girdisini olduğu gibi değiştirir (upsert profili korur; burada açıkça yazılır). */
-function writeEntry(root: string, e: ExtensionEntry): void {
-  removeEntry(root, e.scope, e.kind, e.name);
-  upsertEntry(root, e);
-}
 
 /** SkillSpector kurulum yönergesi (geçerli dilde). */
 const kurulum = () => m().ext.install;
@@ -84,9 +77,7 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
     if (!name || (!has('clear') && !flag('file'))) return { lines: [help()], code: 2 };
     if (!e) return { lines: [m().ext.notFound(name)], code: 1 };
     if (has('clear')) {
-      const { capability: _drop, ...rest2 } = e;
-      void _drop;
-      writeEntry(root, rest2);
+      setCapability(root, sc, kind, name, undefined);
       return { lines: [m().ext.profileCleared(name)], code: 0 };
     }
     let profile: unknown;
@@ -97,7 +88,7 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
     }
     const errs = validateProfile(profile);
     if (errs.length) return { lines: errs, code: 1 };
-    writeEntry(root, { ...e, capability: profile as CapabilityProfile });
+    setCapability(root, sc, kind, name, profile as CapabilityProfile);
     return { lines: [m().ext.profileSet(name)], code: 0 };
   }
   if (sub === 'list') {
