@@ -31,7 +31,7 @@
 8. `model`: a failure that ended with a result and without environment, sandbox or adapter signals (the model or the task itself);
 9. `unknown`: unclassified.
 
-For jobs that Anafor itself refuses or interrupts, the source comes from a `failure_source` event written at that moment; it does not depend on the message text or language. For older jobs without this event, the message text is used as a fallback.
+For jobs that Anafor itself refuses or interrupts, the source comes from a `failure_source` event written at that moment; it does not depend on the message text or language. For older jobs without this event, the message text is used as a fallback. A quota signal (failover, or a declared rate limit) ranks before this event, so a usage limit that ends the worker with a non-zero exit is counted as `quota`, not `adapter`.
 
 For jobs without a raw stream, the classes declared by the worker are used instead of signals. The `model` source does not prove that the model is at fault; it also covers task difficulty. Measurement is collected continuously during real use, so routing decisions can rest over time on jobs outside benchmarks too. Small samples (for example 10 tasks per provider) are a first validation, not a definitive ranking.
 

@@ -229,6 +229,15 @@ describe('başarısızlık kaynağı', () => {
       'environment',
     );
     expect(failureSource({ ...failed, tagged: 'bogus' })).toBe('unknown');
+    // Devredilecek işçi yokken kota: işçi çıkışı etiketine (adapter) rağmen quota.
+    expect(
+      failureSource({
+        ...failed,
+        error: 'İşçi çıkış kodu 1: You have hit your usage limit',
+        tagged: 'adapter',
+        declared: ['rate-limit'],
+      }),
+    ).toBe('quota');
     // Şema dışı çıktı: şemayı işçi zorlamıyorsa output.
     const inv = { ...base, state: 'invalid_output' as const, hasResult: false };
     expect(failureSource({ ...inv, structured: 'prompted' })).toBe('output');

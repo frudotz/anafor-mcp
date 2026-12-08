@@ -31,7 +31,7 @@
 8. `model`: ortam, sandbox ve adaptör sinyali olmadan sonuçla biten başarısızlık (model ya da görevin kendisi);
 9. `unknown`: sınıflandırılamayan.
 
-Anafor'un kendi reddettiği ya da yarıda kestiği işlerde kaynak, kesinti anında yazılan `failure_source` olayından alınır; ileti metnine ve dile bağlı değildir. Bu olaydan önceki eski işlerde ileti metni yedek olarak kullanılır.
+Anafor'un kendi reddettiği ya da yarıda kestiği işlerde kaynak, kesinti anında yazılan `failure_source` olayından alınır; ileti metnine ve dile bağlı değildir. Bu olaydan önceki eski işlerde ileti metni yedek olarak kullanılır. Kota sinyali (devir ya da beyan edilen oran sınırı) bu olaydan önce gelir; kullanım limiti dolduğu için sıfır olmayan kodla çıkan işçi `adapter` değil `quota` sayılır.
 
 Ham akışı olmayan işlerde işçinin beyan ettiği sınıflar sinyal yerine kullanılır. `model` kaynağı modelin yetersizliğini kanıtlamaz; görevin zorluğunu da içerir. Ölçüm gerçek kullanımda sürekli toplanır, böylece yönlendirme kararları zamanla benchmark dışındaki işlere de dayanabilir. Küçük örneklemler (ör. sağlayıcı başına 10 görev) kesin sıralama değil, ilk doğrulamadır.
 

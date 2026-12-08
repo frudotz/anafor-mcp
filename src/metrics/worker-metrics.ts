@@ -73,8 +73,10 @@ export function failureSource(input: {
   if (has('sandbox') || has('permission')) return 'sandbox';
   if (has('approval') || has('mcp')) return 'authorization';
   if (has('network')) return 'environment';
-  if (input.tagged && TAGGED.includes(input.tagged)) return input.tagged as FailureSource;
+  // Kota, işçi çıkışı etiketinden (adapter) önce gelir: limit dolup devredilecek işçi yoksa iş
+  // "İşçi çıkış kodu ... usage limit" ile biter.
   if (input.state === 'failed_over' || input.declared.includes('rate-limit')) return 'quota';
+  if (input.tagged && TAGGED.includes(input.tagged)) return input.tagged as FailureSource;
   if (input.state === 'timed_out') return 'timeout';
   if (input.state === 'invalid_output')
     return input.structured === 'prompted' ? 'output' : 'adapter';
