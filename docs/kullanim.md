@@ -187,6 +187,16 @@ Uzun işleri beklemek için Claude Code'da Bash `run_in_background` kullanarak `
 | Temizle | `workspace_cleanup` |
 | Durum | `/anafor:status` |
 
+### İşe özgü ağ izni
+
+İşçilerin ağ erişimi varsayılan olarak kapalıdır. Yönetici, ağ gerektiren bir iş için `job_dispatch` çağrısına `network: true` ekler (#105). Karar işin `network` olayına yazılır: `enabled` ya da `requested-not-applied`.
+
+- **Codex:** yazılabilir çalışma alanında (`shared`, `worktree`) `sandbox_workspace_write.network_access=true` ile uygulanır; oturum devamında da korunur. Windows'ta elevated sandbox altında doğrulandı: kapalıyken `EACCES`, açıkken `HTTP 200`.
+- **Salt okunur çalışma alanı ve işe özgü ağ denetimi olmayan işçiler (cirak, Antigravity):** istek uygulanmaz; `job_dispatch` uyarı döndürür.
+- **İş emri:** ağ açıkken işçiye ek bir kural eklenir: iş emrinin gerektirdiği ağ işlemlerini denemesi, engellenirse `blockers` alanına yazması, depo içeriğini, gizli bilgileri ya da kimlik bilgilerini dış servislere göndermemesi ve iş emri istemedikçe kurulum yapmaması.
+
+Windows sandbox'ında ağ engeli `EACCES` olarak görünür; bu nedenle `anafor metrics` bunu `sandbox` sınıfında sayar.
+
 ### İş durumları
 
 `queued → starting → running → validating → needs_review → approved → merged`

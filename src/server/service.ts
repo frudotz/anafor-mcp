@@ -913,6 +913,18 @@ export class AnaforService {
       this.store.appendEvent(job.id, 'route', routeNotes.join('; '));
       warnings.push(...routeNotes);
     }
+    if (job.inputs.network === true) {
+      // #105: ağ kararı kayıt altında; uygulanamıyorsa yöneticiye söylenir.
+      const caps = adapter.capabilities();
+      const applied = caps.network === 'per-job' && workspace !== 'readonly';
+      this.store.appendEvent(job.id, 'network', applied ? 'enabled' : 'requested-not-applied');
+      if (!applied)
+        warnings.push(
+          workspace === 'readonly'
+            ? s().networkReadonly(workerId)
+            : s().networkUnsupported(workerId),
+        );
+    }
     if (workspace === 'shared') {
       const dirty = git(this.store.paths.root, ['status', '--porcelain'])
         .stdout.split('\n')

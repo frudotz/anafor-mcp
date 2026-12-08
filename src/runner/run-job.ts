@@ -287,6 +287,7 @@ ${r.stderr ?? ''}`,
     workdir: job.workdir,
     sandbox:
       job.workspaceMode === 'readonly' ? ('read-only' as const) : ('workspace-write' as const),
+    network: job.inputs.network === true,
     timeoutMs: job.timeoutS * 1000,
     resumeSessionRef: job.sessionRef ?? undefined,
     effort: resolveEffort(config.token_profile, job.role, config.workers[job.worker]?.effort),

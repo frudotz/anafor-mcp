@@ -185,6 +185,16 @@ For long waits, start `anafor job wait <id>` with Claude Code Bash `run_in_backg
 | Clean up | `workspace_cleanup` |
 | Status | `/anafor:status` |
 
+### Per-job network access
+
+Worker network access is off by default. For a job that needs network, the manager adds `network: true` to the `job_dispatch` call (#105). The decision is written to the job's `network` event: `enabled` or `requested-not-applied`.
+
+- **Codex:** applied in a writable workspace (`shared`, `worktree`) with `sandbox_workspace_write.network_access=true`, and kept when the session is resumed. Verified on Windows under the elevated sandbox: `EACCES` when off, `HTTP 200` when on.
+- **Read-only workspace, and workers without per-job network control (cirak, Antigravity):** the request is not applied; `job_dispatch` returns a warning.
+- **Job order:** when network is on, the worker gets an extra rule: try the network operations the job order requires, write them in `blockers` if they are blocked, do not send repository contents, secrets or credentials to external services, and do not install anything unless the job order asks for it.
+
+In the Windows sandbox a network block appears as `EACCES`, so `anafor metrics` counts it in the `sandbox` class.
+
 ### Job states
 
 `queued → starting → running → validating → needs_review → approved → merged`

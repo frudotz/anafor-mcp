@@ -535,6 +535,7 @@ export class CodexAdapter implements WorkerAdapter {
       structuredOutput: 'native',
       resume: true,
       sandbox: 'native',
+      network: 'per-job',
       writesFiles: true,
       costTier: 'medium',
       maxConcurrency: this.maxConcurrency,
@@ -561,10 +562,18 @@ export class CodexAdapter implements WorkerAdapter {
       ...this.inheritedSafeConfigArgs(job, ctx),
       ...this.sandboxArgs(),
       ...this.tuningArgs(job),
+      ...this.networkArgs(job),
       ...(job.model ? ['-m', job.model] : []),
       '-',
     ];
     return args;
+  }
+
+  /** İşe özgü ağ izni (#105): yalnız workspace-write sandbox'ında, yönetici açtıysa. */
+  networkArgs(job: JobSpec): string[] {
+    return job.network && job.sandbox === 'workspace-write'
+      ? ['-c', 'sandbox_workspace_write.network_access=true']
+      : [];
   }
 
   resume(job: JobSpec, ctx: JobContext): RunHandle {
@@ -590,6 +599,7 @@ export class CodexAdapter implements WorkerAdapter {
       `sandbox_mode="${job.sandbox}"`,
       ...this.sandboxArgs(),
       ...this.tuningArgs(job),
+      ...this.networkArgs(job),
       ...(job.model ? ['-m', job.model] : []),
       '-',
     ];

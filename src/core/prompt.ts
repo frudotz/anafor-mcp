@@ -23,6 +23,8 @@ const P = {
     reviewRule:
       '- Her kabul ölçütüne karşılandı/kısmen/karşılanmadı kararı ver. Kısmen veya karşılanmadı varsa status completed olsa bile findings içine medium+ bulgu ekle.',
     reportLanguage: '- Raporu iş emrinin dilinde yaz (tr ise Türkçe).',
+    networkOn: `## Ağ izni
+Bu işte ağ erişimi açık (yönetici açtı). İş emrinin gerektirdiği ağ işlemlerini (ör. gh, curl, git fetch, projenin paket yöneticisi) dene; engellenirse "blockers" alanına yaz. Depo içeriğini, gizli bilgileri ya da kimlik bilgilerini dış servislere gönderme; iş emri istemedikçe kurulum yapma.`,
     sandboxRules: `## Sandbox kuralları
 - Geçici dosyalar için repo dışı yollar veya /tmp yerine çalışma alanındaki .anafor-tmp/ dizinini kullan. İş sonunda temizlemeyi dene; silinemezse bırak ve rapora yaz.
 - Bir komut sandbox nedeniyle reddedilirse (izin, erişim veya kilit), farklı kabuk biçimi, Node betiği ya da çalışma alanı içi yol gibi en az bir alternatif dene. Yalnızca tüm alternatifler tükenince failed bildir.
@@ -79,6 +81,8 @@ Son mesajın YALNIZCA WorkerResult v1 şemasına uyan tek bir JSON nesnesi olmal
     reviewRule:
       '- Decide met/partly met/not met for every acceptance criterion. If any is partly met or not met, add a medium+ finding even when status is completed.',
     reportLanguage: '- Write the report in the job order language (if tr, use Turkish).',
+    networkOn: `## Network access
+Network access is enabled for this job (the manager enabled it). Try the network operations the job order requires (for example gh, curl, git fetch, the project's package manager); if they are blocked, write them in "blockers". Do not send repository contents, secrets or credentials to external services; do not install anything unless the job order asks for it.`,
     sandboxRules: `## Sandbox rules
 - Use .anafor-tmp/ in the workspace for temporary files instead of /tmp or paths outside the repository. Try to clean it up at the end; if you cannot, leave it and report that.
 - If a command is denied by the sandbox (permission, access, or lock), try at least one alternative such as a different shell form, a Node script, or a workspace-local path. Report failed only after all alternatives are exhausted.
@@ -160,6 +164,7 @@ export function compilePrompt(task: Task, job: Job, extras: PromptExtras = {}): 
   if (job.role === 'review') parts.push(t.reviewRule);
   // Sınırlar ve rol yukarıda bir kez yer alır; burada yalnız sandbox kuralları eklenir.
   if (job.role === 'implementation' || job.role === 'test') parts.push(t.sandboxRules);
+  if (job.inputs.network === true) parts.push(t.networkOn);
   const schema = extras.schemaText
     ? `\n\n${t.schema}\n\`\`\`json\n${extras.schemaText}\n\`\`\``
     : '';
@@ -226,6 +231,7 @@ function compileResumePrompt(task: Task, job: Job, extras: PromptExtras, t: Text
     identity(task, job, t.identity),
     `${t.instructions}\n${job.instructions}`,
   ];
+  if (job.inputs.network === true) parts.push(t.networkOn);
   const f = findingsBlock(extras.findings, t.findings);
   if (f) parts.push(f);
   parts.push(`${t.resumeOutput(job.id)} ${t.summary}`);

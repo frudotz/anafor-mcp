@@ -700,6 +700,8 @@ PR açarken açıklamanın sonuna şu atıf satırını ekle: ${'<img src="https
       contextRefs: 'İşçinin okuyacağı dosya/doküman yolları',
       instructions: 'Kısa, net iş talimatı',
       worker: 'Varsayılan: codex',
+      network:
+        'Bu iş için ağ erişimini aç (varsayılan kapalı). Yalnız işe özgü ağ denetimi olan işçilerde (Codex) ve yazılabilir çalışma alanında uygulanır.',
       newSession: 'Önceki işçi oturumunu devam ettirme',
       targetJobId: 'review/analysis: bu işin çalışma alanını (worktree) salt okunur incele',
       verifiedReason:
@@ -772,6 +774,10 @@ PR açarken açıklamanın sonuna şu atıf satırını ekle: ${'<img src="https
     sharedWriter: (id: string) => `Paylaşılan çalışma alanında zaten yazan bir iş var: ${id}`,
     sharedWriterHint: "Bitmesini bekleyin veya workspace: 'worktree' kullanın",
     worktreeFailed: (e: string) => `Worktree oluşturulamadı: ${e}`,
+    networkUnsupported: (w: string) =>
+      `${w} işe özgü ağ iznini uygulayamıyor; network isteği bu işte etkisiz. Ağ gerekiyorsa Codex'e verin.`,
+    networkReadonly: (w: string) =>
+      `${w}: salt okunur çalışma alanında işe özgü ağ izni uygulanmaz; network isteği bu işte etkisiz.`,
     dirtyShared: (n: number) =>
       `Çalışma ağacında ${n} commit edilmemiş değişiklik var; job_diff bunları da gösterir (taban: HEAD).`,
     notGitRepo: 'Çalışma alanı bir git deposu değil',

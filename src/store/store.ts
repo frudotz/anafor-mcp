@@ -30,6 +30,11 @@ export interface Task {
 }
 
 export interface JobInputs {
+  /**
+   * İşe özgü ağ izni (#105, #110 A1). Yönetici açıkça açar; varsayılan kapalı. Yalnız işe özgü ağ
+   * denetimi olan işçilerde (`capabilities().network === 'per-job'`) etkilidir.
+   */
+  network?: boolean;
   targetJobId?: string;
   explicitWorker?: boolean;
   failoverJobId?: string;
