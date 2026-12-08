@@ -110,6 +110,13 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
 
   doctor: {
     protected: 'Protected state',
+    auditChain: 'Audit log chain',
+    auditChainOk: (chained: number, legacy: number) =>
+      `chain intact (${chained} chained, ${legacy} pre-chain records)`,
+    auditChainFix:
+      'User: inspect the listed lines. If it is a partial last line left by a crash, or the tampering is explained, archive the file (for example operations.jsonl → operations-<date>.jsonl) and start a new log. Agents must not repair the log.',
+    auditChainBroken: (where: string) =>
+      `chain broken; a record may have been deleted, changed or inserted: ${where}`,
     protectedOk: 'authorization and settings files match the baseline',
     protectedChanged: (d: string) => `differs from the baseline: ${d}`,
     protectedNoBaseline: 'no baseline',

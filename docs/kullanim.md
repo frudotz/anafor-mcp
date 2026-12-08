@@ -193,7 +193,7 @@ Anafor her Codex işine `-c approval_policy="never"` verir (#110 A1). Headless `
 
 - **Geri alma:** `workers.codex.explicit_approval: false`. O zaman `user_config: inherit` ile kullanıcı ayarındaki onay politikası, `isolate` ile Codex'in kendi varsayılanı geçerli olur.
 - **Ortam yoklaması:** Anafor'un Windows'taki araç yoklaması da aynı bayrakla çalışır.
-- **Kayıt:** `runtime_config` olayında `approval=never`, `approval=user` (geri alınmış, inherit) ya da `approval=default` (geri alınmış, isolate); `anafor metrics --by config` ikisini ayırır.
+- **Kayıt:** `runtime_config` olayında `approval=never`, `approval=user` (geri alınmış, inherit) ya da `approval=default` (geri alınmış, isolate); `anafor metrics --by config` üçünü ayırır.
 
 ### İşe özgü ağ izni
 
@@ -332,7 +332,7 @@ Benchmark ve test çalıştırmaları `ANAFOR_AUDIT_CONTEXT=bench|test` ile dene
      }
      ```
 3. İşlemi projenin normal araçlarıyla yap.
-4. `operation_record`: başarılı, başarısız ve engellenen her deneme append-only `.anafor/audit/operations.jsonl`'e yazılır.
+4. `operation_record`: başarılı, başarısız ve engellenen her deneme append-only `.anafor/audit/operations.jsonl`'e yazılır. Her kayıt bir önceki satırın SHA-256 özetini `prev_sha256` alanında taşır (#119). `anafor doctor` zinciri doğrular (`AUDIT_CHAIN_OK` / `AUDIT_CHAIN_BROKEN`): aradaki bir kaydın silinmesi, değiştirilmesi ya da araya kayıt eklenmesi görünür olur. Zincir kurcalamayı görünür kılar, engellemez: dosyanın tamamını yeniden yazan biri zinciri baştan kurabilir ve sondaki kayıtların silinmesi zinciri bozmaz. Dış bir çapa yoktur: alanı her kayıttan silen biri günlüğü "zincir öncesi" gösterebilir. Yalnız `operations.jsonl` zincirlidir; müdahale ve yetki günlükleri değildir. Kilit alınamazsa kayıt yine yazılır ve `chain_lock: "timeout"` ile işaretlenir; kayıt kaybolmaz. `anafor migrate` eski kayıtları zincire bağlayarak ekler. Bu özellikten önceki kayıtlar "zincir öncesi" sayılır.
 
 Yıkıcı otomatik kurtarma (`reset --hard`, force push, toplu silme) yapılmaz. Geri alma `git revert` iledir.
 

@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { appendChained } from './audit-chain.js';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
 import { auditDirFor } from '../core/audit-path.js';
@@ -361,7 +362,7 @@ export function recordOperation(
   const dir = auditDirFor(auditDir);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'operations.jsonl');
-  appendFileSync(file, JSON.stringify(record) + '\n');
+  appendChained(file, record);
   return {
     timestamp_utc: record.timestamp_utc,
     audit_file: relative(ctx.root, file).replace(/\\/g, '/'),
