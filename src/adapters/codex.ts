@@ -547,6 +547,7 @@ export class CodexAdapter implements WorkerAdapter {
       resume: true,
       sandbox: 'native',
       network: 'per-job',
+      mcpTrust: true,
       writesFiles: true,
       costTier: 'medium',
       maxConcurrency: this.maxConcurrency,
@@ -575,10 +576,32 @@ export class CodexAdapter implements WorkerAdapter {
       ...this.tuningArgs(job),
       ...this.networkArgs(job),
       ...this.approvalArgs(),
+      ...this.mcpArgs(job),
       ...(job.model ? ['-m', job.model] : []),
       '-',
     ];
     return args;
+  }
+
+  /**
+   * Güvenilir MCP kaydından gelen onaylar (#110 A1): sunucu bu işe bağlanır ve YALNIZ listelenen
+   * araçlar etkin (`enabled_tools`) ve onaylı (`approval_mode="approve"`); diğer araçlar oturumda
+   * görünmez (gerçek Codex 0.174 ile doğrulandı). Sandbox ve onay politikası değişmez.
+   */
+  mcpArgs(job: JobSpec): string[] {
+    const out: string[] = [];
+    for (const g of job.mcpGrants ?? []) {
+      const k = `mcp_servers.${g.name}`;
+      out.push('-c', `${k}.command=${JSON.stringify(g.command)}`);
+      out.push('-c', `${k}.args=${JSON.stringify(g.args)}`);
+      out.push('-c', `${k}.cwd=${JSON.stringify(g.cwd)}`);
+      // Oturumda yalnız güvenilen araçlar görünür (araç bazında sınırlama).
+      out.push('-c', `${k}.enabled_tools=${JSON.stringify(g.tools)}`);
+      // Başka yapılandırma katmanlarından ortam değişkeni karışmasın (ör. NODE_OPTIONS).
+      out.push('-c', `${k}.env={}`);
+      for (const tool of g.tools) out.push('-c', `${k}.tools.${tool}.approval_mode="approve"`);
+    }
+    return out;
   }
 
   /**
@@ -624,6 +647,7 @@ export class CodexAdapter implements WorkerAdapter {
       ...this.tuningArgs(job),
       ...this.networkArgs(job),
       ...this.approvalArgs(),
+      ...this.mcpArgs(job),
       ...(job.model ? ['-m', job.model] : []),
       '-',
     ];

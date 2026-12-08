@@ -441,6 +441,14 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
   },
 
   ext: {
+    trustNone: 'Bu proje için güvenilir MCP kaydı yok.',
+    untrusted: (n: string) => `Güven kaydı kaldırıldı: ${n}`,
+    trustInteractive:
+      'anafor ext trust yalnız kullanıcı tarafından, etkileşimli terminalde ve --yes ile çalışır; ajanlar güven kaydı oluşturamaz.',
+    trustNoCommand: (n: string) =>
+      `${n} için komut gerekli: komutu -- sonrasında açıkça verin (.mcp.json kullanılmaz; işçiler değiştirebilir).`,
+    trusted: (n: string, tools: string) =>
+      `Güvenilir kayıt oluşturuldu: ${n} (otomatik onaylanan araçlar: ${tools}). Kaynak, çalıştırılabilir dosya ya da bağımlılıklar değişirse kayıt geçersiz olur.`,
     profileSet: (n: string) => `Yetenek profili kaydedildi: ${n}`,
     profileCleared: (n: string) => `Yetenek profili silindi: ${n}`,
     install:
@@ -465,6 +473,11 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
   anafor ext profile <ad> [--user] [--kind skill|mcp|bundle] --file <json> | --clear
                                           yetenek profilini (#108) ayarlar ya da siler
   anafor ext remove <ad> [--user] [--mcp|--bundle] kaydı siler (dosyalara dokunmaz)
+  anafor ext trust <ad> --source-dir <dizin> --tools a,b [--roles review,analysis] --yes [-- <komut> [arg…]]
+                                          yalnız kullanıcı, etkileşimli terminal: MCP sunucusunu yeniden tarar ve güvenilir
+                                          kayda ekler; Codex işlerinde yalnız listelenen araçlar otomatik onaylanır
+  anafor ext trusted                      güvenilir MCP kayıtları ve bütünlük durumu
+  anafor ext untrust <ad>                 güven kaydını siler
 Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept-risk ile (kullanıcı onayı).`,
     noneInstalled: 'Kurulu yerel skill veya proje MCP sunucusu yok.',
     blockedCount: (n: number) =>

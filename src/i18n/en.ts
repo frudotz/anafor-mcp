@@ -447,6 +447,14 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
   },
 
   ext: {
+    trustNone: 'No trusted MCP record for this project.',
+    untrusted: (n: string) => `Trust record removed: ${n}`,
+    trustInteractive:
+      'anafor ext trust runs only for the user, in an interactive terminal and with --yes; agents cannot create trust records.',
+    trustNoCommand: (n: string) =>
+      `A command is required for ${n}: give it explicitly after -- (.mcp.json is not used; workers can change it).`,
+    trusted: (n: string, tools: string) =>
+      `Trusted record created: ${n} (auto-approved tools: ${tools}). If the source, executable or dependencies change, the record becomes invalid.`,
     profileSet: (n: string) => `Capability profile saved: ${n}`,
     profileCleared: (n: string) => `Capability profile removed: ${n}`,
     install:
@@ -471,6 +479,11 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
   anafor ext profile <name> [--user] [--kind skill|mcp|bundle] --file <json> | --clear
                                           set or remove a capability profile (#108)
   anafor ext remove <name> [--user] [--mcp|--bundle] delete the registration (files untouched)
+  anafor ext trust <name> --source-dir <dir> --tools a,b [--roles review,analysis] --yes [-- <command> [arg…]]
+                                          user only, interactive terminal: re-scan and record a trusted MCP server;
+                                          only the listed tools are auto-approved in Codex jobs
+  anafor ext trusted                      trusted MCP records and their integrity status
+  anafor ext untrust <name>               remove a trust record
 Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-risk (user approval).`,
     noneInstalled: 'No local skills or project MCP servers installed.',
     blockedCount: (n: number) =>

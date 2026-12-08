@@ -106,6 +106,11 @@ export interface WorkerSettings {
    * geri alma anahtarıdır; o zaman `user_config: inherit` ile kullanıcının onay politikası geçerli olur.
    */
   explicit_approval?: boolean;
+  /**
+   * Güvenilir MCP kaydına dayalı araç onayı (#110 A1; varsayılan `true`, kayıt yoksa etkisiz).
+   * `false` geri alma anahtarıdır: güven kaydı olsa da sunucu bağlanmaz.
+   */
+  mcp_trust?: boolean;
   /** cirak, `isolate` modu: işçide açık kalacak kullanıcı eklentileri (`ad@marketplace`; varsayılan yok). */
   plugins?: string[];
   /** cirak: işletim sistemi sandbox'ı (#110): `auto` (varsayılan; macOS/Linux), `required`, `off`. */

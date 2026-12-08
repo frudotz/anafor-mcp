@@ -1,3 +1,4 @@
+import type { McpGrant } from '../extensions/mcp-trust.js';
 import type { Role } from '../contracts/worker-result.js';
 import type { LimitWindow } from '../limits/limits.js';
 
@@ -18,6 +19,8 @@ export interface WorkerCapabilities {
   sandbox: 'native' | 'none';
   /** İşe özgü ağ izni denetimi (#105); yoksa işçi `network` isteğini uygulayamaz. */
   network?: 'per-job';
+  /** Güvenilir MCP kaydına dayalı araç onayını uygulayabilir (#110 A1). */
+  mcpTrust?: boolean;
   writesFiles: boolean;
   costTier: 'low' | 'medium' | 'high';
   maxConcurrency: number;
@@ -36,6 +39,8 @@ export interface JobSpec {
   sandbox: 'read-only' | 'workspace-write';
   /** İşe özgü ağ izni (#105); yalnız `workspace-write` sandbox'ında uygulanır. */
   network?: boolean | undefined;
+  /** Güvenilir MCP kaydından bu işe verilen araç onayları (#110 A1). */
+  mcpGrants?: McpGrant[] | undefined;
   /** Salt okunur işte izinli doğrulama komutları (K4); birebir. */
   verifyCommands?: string[] | undefined;
   timeoutMs: number;

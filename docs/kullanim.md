@@ -187,6 +187,26 @@ Uzun işleri beklemek için Claude Code'da Bash `run_in_background` kullanarak `
 | Temizle | `workspace_cleanup` |
 | Durum | `/anafor:status` |
 
+### Güvenilir MCP sunucuları
+
+Codex işlerinde bir MCP sunucusunun araçları yalnız **güvenilir kayda** dayanarak otomatik onaylanır (#110 A1). Kayıt kullanıcı kapsamındadır (`~/.anafor/mcp-trust.json`). İşçi korumaları dosya araçlarıyla bu dosyaya yazmayı ve `ext trust|untrust` komutlarını engeller; Codex işçisinin sandbox'ı bu dizine ulaşamaz. OS sandbox'ı olmayan bir işçinin kabuğu yine de yazabilir (aşağıdaki Sınırlar).
+
+```bash
+anafor ext trust probe --source-dir ~/mcp/probe --tools ping,search --roles review,analysis --yes -- node server.js   # komut açıkça
+anafor ext trusted        # kayıtlar ve bütünlük durumu
+anafor ext untrust probe
+```
+
+- **Yalnız kullanıcı:** `ext trust` yalnız etkileşimli terminalde ve `--yes` ile çalışır. Komut her zaman `--` sonrasında açıkça verilir (`.mcp.json` kullanılmaz). Satır içi kod ya da modül bayrakları (`-e`, `--eval`, `-c`, `-m`, `--require`…) ve paket çalıştırıcılar (`npx`, `uvx`, `pnpm`…) reddedilir; çalıştırılabilir dosya ya da betik taranan kaynak dizinde olmalıdır. Kaynak her seferinde SkillSpector ile yeniden taranır; yalnız temiz (`SAFE`) sonuç güvene dönüşür. Komut, çalıştırılabilir dosya ve özetler çıktıda gösterilir.
+- **Bütünlük, her işte:** komut birebir; çalıştırılabilir dosyanın ve dosya argümanlarının SHA-256 özeti; kaynak dizinin tam ağaç özeti (bağımlılıklar `node_modules`, `.venv` ve sürüm dosyaları dahil). Sembolik bağlar ve bağlantı noktaları hedeflerine kadar izlenir ve hedef içerik özetlenir; hedef proje içindeyse kayıt güvenilir sayılmaz. Yalnız düzenli dosyalar okunur; özet 50.000 dosya ve 512 MB ile sınırlıdır ve her Codex işinde yeniden hesaplanır (büyük bağımlılık ağaçları iş başlangıcını uzatır). Biri değişirse kayıt kalıcı olarak geçersiz işaretlenir, onay verilmez (`mcp_trust_rejected` olayı) ve yeniden `ext trust` gerekir. İçerik geri alınsa da kayıt geçersiz kalır. Sağlayıcıya doğrulanmış çalıştırılabilir dosyanın tam yolu verilir ve `env` boş sabitlenir.
+- **Araç ve rol bazında:** onay tüm sunucuya değil, `--tools` ile listelenen araçlara verilir; Codex'te oturumda yalnız bu araçlar görünür (`enabled_tools`) ve onaylıdır. `--roles` verilirse yalnız o rollerdeki işlerde. Bağlanan araçlar `mcp_trust` olayına yazılır.
+- **Proje içindeki sunucular:** kaynağı proje içinde olan sunucu güvenilir sayılamaz (işçiler değiştirebilir). Bu sunucular destek dışı değildir: mevcut denetimle (eklenti kapısı `anafor ext add-mcp`, `.mcp.json` korumaları ve sağlayıcının izinleri) çalışmaya devam eder, yalnız otomatik onay almaz.
+- **Sağlayıcı güvenliği korunur:** sandbox, onay politikası ve sağlayıcının zorunlu izinleri değişmez; atlatma bayrağı kullanılmaz. Gerçek Codex 0.174 ile doğrulandı: listelenen araç çalıştı, listede olmayan araç oturumda görünmedi.
+- **Sunucu sandbox dışında çalışır:** Codex stdio MCP sunucularını kendi sandbox'ının dışında, kullanıcı yetkileriyle başlatır. Yazma, komut çalıştırma ya da ağ yan etkisi olan bir aracın (ör. `write_file`, `exec`) otomatik onaylanması sandbox'tan kaçış anlamına gelir ve böyle bir araç güven kaydını da değiştirebilir. Yalnız yan etkisiz (okuma) araçları güvenilir kayda ekleyin.
+- **Sağlayıcılar:** şimdilik Codex. Güven modülü sağlayıcıdan bağımsızdır; Claude Code (`--mcp-config` ve `mcp__<sunucu>__<araç>` izinleri) ve Antigravity için çeviri ayrıca eklenecek.
+- **Sınırlar:** güven kaydı tek başına güvenlik garantisi değildir. OS sandbox'ı olmayan bir işçinin kabuğu (Windows'ta cirak, Antigravity) kullanıcı dizinine yazabilirse kaydı da değiştirebilir; `security.require_os_sandbox` bu riski kapatır. Doğrulama iş başında yapılır; sunucu biraz sonra başlar, arada kaynağa yazabilen sandbox'sız bir yazıcı fark yaratabilir. Kayıt alanları okunurken yeniden doğrulanır; bozuk ya da sahte görünen kayıt yok sayılır.
+- **Geri alma:** `workers.codex.mcp_trust: false`.
+
 ### Codex onay politikası
 
 Anafor her Codex işine `-c approval_policy="never"` verir (#110 A1). Headless `codex exec` onay soramaz ve varsayılanı zaten budur; açıkça verilmesi, `user_config: inherit` ile kullanıcının `on-request` gibi bir ayarının işlerde sessiz retlere yol açmasını önler. Sandbox sınırını gevşetmez: komutlar yine sandbox içinde çalışır, sandbox'ın engellediği işlem yine reddedilir. `--dangerously-bypass-approvals-and-sandbox` kullanılmaz.
