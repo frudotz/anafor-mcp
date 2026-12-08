@@ -412,6 +412,12 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
       .optional(),
     explicit_user_approval: z.boolean().optional(),
     approval_evidence: z.string().optional(),
+    admin_override: z.boolean().optional(),
+    repository: z.string().optional(),
+    reviewer: z.string().optional(),
+    independent_review_evidence: z.string().optional(),
+    reviewed_commit: z.string().optional(),
+    unresolved_max_severity: z.enum(['none', 'low', 'medium', 'high', 'critical']).optional(),
   };
 
   registerTool(

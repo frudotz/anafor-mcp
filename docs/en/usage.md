@@ -226,6 +226,14 @@ To deliberately inherit the personal CLI configuration, set `"user_config": "inh
 2. `operation_authorize`: `.anafor/policy.json` + evidence files + checkpoint freshness. Write evidence under **`.anafor/evidence/`** (inside the project, not in git, allowed by the hook).
    - Default policy: autonomous commit enabled; push, PR, merge and deploy allowlists are **empty** (denied); production disabled.
    - Protected risks (production data loss, irreversible change, security/access policy, unplanned cost) **always** require explicit user approval and evidence.
+   - **Admin merge exception** (`admin_merge_exception`, optional; off when absent): for one repository and base branch, accepts an independent agent review in place of the *required human review* only. A merge requested with `admin_override: true` requires:
+     - `repository` and `base_branch` within the exception;
+     - a non-empty `reviewer` different from `actor`;
+     - `independent_review_evidence` as an in-project file;
+     - `reviewed_commit` = `commit_hash` (re-review after any change);
+     - `unresolved_max_severity` ≤ the policy limit (high and critical are always refused).
+
+     CI, branch protection, `allowed_merge_branches` and the clean checkpoint still apply. Worker processes (`ANAFOR_WORKER=1`) can neither use nor record it.
 3. Perform the operation with the project's normal tools.
 4. `operation_record`: every successful, failed and blocked attempt is written to the append-only `.anafor/audit/operations.jsonl`.
 

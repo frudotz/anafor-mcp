@@ -38,6 +38,26 @@ export interface OperationPolicy {
     max_risk_tier: RiskTier;
     required_health_checks: string[];
   };
+  /**
+   * Kontrollü yönetici birleştirme istisnası (kullanıcı kararı, 2026-12-08).
+   * Yalnız zorunlu insan incelemesinin yerine bağımsız ajan incelemesini kabul eder;
+   * CI, dal koruması ve diğer kapılar aynen geçerlidir. Yoksa istisna kapalıdır.
+   */
+  admin_merge_exception?: AdminMergeException;
+}
+
+export type FindingSeverity = 'none' | 'low' | 'medium' | 'high' | 'critical';
+
+export interface AdminMergeException {
+  enabled: boolean;
+  /** owner/name; tek depo. */
+  repository: string;
+  base_branches: string[];
+  /** Atlanabilecek tek koruma. */
+  bypass: 'required_human_review';
+  /** Bu seviyenin üstünde çözülmemiş bulgu varsa birleştirme reddedilir. */
+  max_unresolved_severity: 'none' | 'low' | 'medium';
+  decision_ref: string;
 }
 
 /** Muhafazakâr varsayılan: otonom commit açık, diğer tüm allowlist'ler boş, üretim kapalı. */

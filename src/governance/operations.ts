@@ -1,7 +1,13 @@
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
-import type { OperationPolicy, OperationType, ProtectedRisk, RiskTier } from './policy.js';
+import type {
+  FindingSeverity,
+  OperationPolicy,
+  OperationType,
+  ProtectedRisk,
+  RiskTier,
+} from './policy.js';
 
 /** Yetkilendirme girdisi (eski authorize-operation parametrelerinin karşılığı). */
 export interface OperationInput {
@@ -34,6 +40,16 @@ export interface OperationInput {
   protected_risk?: ProtectedRisk | undefined;
   explicit_user_approval?: boolean | undefined;
   approval_evidence?: string | undefined;
+  /** Yönetici yetkisiyle birleştirme (admin_merge_exception). */
+  admin_override?: boolean | undefined;
+  repository?: string | undefined;
+  /** Kodu geliştirenden bağımsız inceleyicinin kimliği. */
+  reviewer?: string | undefined;
+  /** Bağımsız inceleme raporu (proje içi dosya). */
+  independent_review_evidence?: string | undefined;
+  /** İncelemenin yapıldığı commit; commit_hash ile aynı olmalı. */
+  reviewed_commit?: string | undefined;
+  unresolved_max_severity?: FindingSeverity | undefined;
 }
 
 export interface AuthorizeContext {
@@ -43,6 +59,8 @@ export interface AuthorizeContext {
   checkpoint: CheckpointMeta | null;
   /** Görevin en son uygulama/düzeltme işinin bitiş zamanı (checkpoint tazeliği için). */
   lastImplementationAt: string | null;
+  /** Çağıran süreç bir Anafor işçisi mi (ANAFOR_WORKER=1)? */
+  workerProcess?: boolean;
 }
 
 const GIT_OPS: OperationType[] = [
@@ -61,6 +79,13 @@ const PROTECTED_OPS: OperationType[] = [
   'irreversible-change',
 ];
 const RISK_RANK: Record<RiskTier, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+const SEVERITY_RANK: Record<FindingSeverity, number> = {
+  none: 0,
+  low: 1,
+  medium: 2,
+  high: 3,
+  critical: 4,
+};
 const blank = (s?: string) => !s || !s.trim();
 
 /** Kanıt dosyası proje içinde ve mevcut mu? */
@@ -131,6 +156,7 @@ export function authorizeOperation(input: OperationInput, ctx: AuthorizeContext)
         r.push(`Hedef dal '${input.base_branch}' allowed_merge_branches içinde değil.`);
       if (!input.ci_passed) r.push('CI geçmedi.');
       if (!input.review_completed) r.push('Gerekli inceleme tamamlanmadı.');
+      if (input.admin_override) r.push(...adminMergeReasons(input, ctx));
       if (!input.branch_protection_satisfied) r.push('Dal koruması doğrulanmadı.');
       if (blank(input.post_merge_validation_plan))
         r.push('Birleştirme sonrası doğrulama planı yok.');
@@ -187,6 +213,37 @@ export function authorizeOperation(input: OperationInput, ctx: AuthorizeContext)
   return r;
 }
 
+/**
+ * Yönetici birleştirme istisnasının koşulları. Yalnız insan incelemesi zorunluluğunu
+ * bağımsız ajan incelemesiyle karşılar; diğer kapılar authorizeOperation'da ayrıca uygulanır.
+ */
+export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext): string[] {
+  const r: string[] = [];
+  const ex = ctx.policy?.admin_merge_exception;
+  if (!ex?.enabled) return ['Yönetici birleştirme istisnası politikada kapalı.'];
+  if (ctx.workerProcess) r.push('İşçiler yönetici yetkisiyle birleştiremez.');
+  if (ex.bypass !== 'required_human_review')
+    r.push('İstisna yalnız zorunlu insan incelemesini kapsayabilir.');
+  if (blank(ex.repository) || input.repository !== ex.repository)
+    r.push(`Depo '${input.repository ?? ''}' istisna kapsamında değil.`);
+  if (!ex.base_branches.includes(input.base_branch ?? ''))
+    r.push(`Hedef dal '${input.base_branch ?? ''}' istisna kapsamında değil.`);
+  if (blank(input.reviewer)) r.push('Bağımsız inceleyici belirtilmeli.');
+  else if (input.reviewer!.trim().toLowerCase() === input.actor.trim().toLowerCase())
+    r.push('İnceleyici, kodu geliştiren veya birleştiren ajandan bağımsız olmalı.');
+  if (!evidenceOk(ctx.root, input.independent_review_evidence))
+    r.push('Bağımsız inceleme kanıtı proje içinde bir dosya olmalı.');
+  const head = (input.commit_hash ?? '').toLowerCase();
+  const reviewed = (input.reviewed_commit ?? '').toLowerCase();
+  if (!reviewed || !head || !(head.startsWith(reviewed) || reviewed.startsWith(head)))
+    r.push('İnceleme son commit üzerinde yapılmadı; değişiklikten sonra inceleme tekrarlanmalı.');
+  const sev = input.unresolved_max_severity;
+  if (!sev) r.push('Çözülmemiş bulguların en yüksek seviyesi belirtilmeli.');
+  else if (SEVERITY_RANK[sev] > SEVERITY_RANK[ex.max_unresolved_severity])
+    r.push(`Çözülmemiş '${sev}' seviyesinde bulgu varken birleştirilemez.`);
+  return r;
+}
+
 export interface RecordInput extends OperationInput {
   outcome: 'succeeded' | 'failed' | 'blocked' | 'rolled_back';
   result_summary: string;
@@ -206,6 +263,18 @@ export function recordOperation(
   )
     throw new Error(
       'Başarılı kayıt; geçen testler, korunmuş kullanıcı değişiklikleri ve temiz tarama gerektirir',
+    );
+  if (
+    input.outcome === 'succeeded' &&
+    input.admin_override &&
+    (blank(input.reviewer) ||
+      blank(input.independent_review_evidence) ||
+      blank(input.reviewed_commit) ||
+      blank(input.test_evidence) ||
+      blank(input.reason))
+  )
+    throw new Error(
+      'Yönetici birleştirme kaydı gerekçe, inceleyici, inceleme kanıtı, incelenen commit ve test kanıtı gerektirir',
     );
   const hash = (input.commit_hash ?? input.artifact_hash ?? '').toLowerCase() || null;
   if (hash && !/^[a-f0-9]{7,64}$/.test(hash))
