@@ -4,6 +4,7 @@ Biçim: [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) · Sürümleme:
 
 ## [Yayımlanmamış]
 
+- Korunan durum (#110): yetki ve ayar dosyaları temel kayıtla (`.anafor/protected-baseline.json`) korunur. Yetki kapısı farklı dosyalarla karar vermez, kayıtta olmayan grant'ler yok sayılır, iş süresince yapılan değişiklikler geri yüklenip iş başarısız sayılır. Kullanıcı değişikliği `anafor protect accept` ile kabul eder. cirak işçisi macOS ve Linux'ta Claude Code OS sandbox'ı ile çalışır (`workers.cirak.os_sandbox`). Benchmark ve test denetim kayıtları ayrı dizine yazılır; `doctor` fark ve geçici dizin uyarısı verir.
 - `admin_merge_exception` politikası: tek depoda insan incelemesi yerine bağımsız ajan incelemesiyle kontrollü yönetici birleştirmesi. Diğer kapılar korunur, işçiler kullanamaz, her işlem inceleme ve test kanıtıyla denetim kaydına yazılır.
 - Yönetici kancası paket yöneticisi değişikliklerini tutarlı engeller; doğrulanmış güncellemeler kurulum betiklerini devre dışı bırakır, sürüm paketi üretim bağımlılıklarını içerir.
 - Hook'lar hafif giriş noktası `dist/cli/hook.js` ile çalışır: araç çağrısı başına gecikme ~460 ms'den erken dönüşte ~50 ms'ye, karar yolunda ~75 ms'ye indi (Windows, Node 24). Eski `main.js hook <olay>` komutu çalışmaya devam eder; yeni komut `anafor setup` ile kurulur (#111).

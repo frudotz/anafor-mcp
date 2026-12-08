@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import { isAbsolute, relative, resolve } from 'node:path';
+import { describeDiff, verifyProtected } from '../governance/protected-state.js';
 import { spawnSync } from 'node:child_process';
 import { defaultAdapters } from '../adapters/registry.js';
 import { findAnaforRoot, loadConfig } from '../core/config.js';
@@ -17,6 +20,12 @@ import { collectPermissionReport } from './permissions-cmd.js';
  * varsa düzeltme komutu vardır; yapay zekâ ajanları `anafor doctor --json` ile okur
  * (docs/agent-install.md karar ağacı bu kodları kullanır).
  */
+/** Proje sistem geçici dizini altında mı? (Codex sandbox'ı orayı varsayılan yazılabilir sayar.) */
+export function insideTemp(dir: string, temp = tmpdir()): boolean {
+  const r = relative(resolve(temp), resolve(dir));
+  return r === '' || (!r.startsWith('..') && !isAbsolute(r));
+}
+
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'off';
 export interface Check {
   code: string;
@@ -141,6 +150,22 @@ export async function collectChecks(dir: string, spin = true): Promise<Check[]> 
     } catch (e) {
       out.push(chk('STORE_ERROR', 'Proje', 'fail', t.store, (e as Error).message, t.storeFix));
     }
+    // Korunan durum (#110): temel kayıt ve geçici dizin uyarısı.
+    const prot = verifyProtected(proj);
+    out.push(
+      prot.ok
+        ? chk('PROTECTED_OK', 'Proje', 'ok', t.protected, t.protectedOk)
+        : chk(
+            prot.baseline ? 'PROTECTED_CHANGED' : 'PROTECTED_NO_BASELINE',
+            'Proje',
+            'warn',
+            t.protected,
+            prot.baseline ? t.protectedChanged(describeDiff(prot.diff)) : t.protectedNoBaseline,
+            'anafor protect status → anafor protect accept',
+          ),
+    );
+    if (insideTemp(proj))
+      out.push(chk('PROJECT_IN_TEMP', 'Proje', 'warn', t.protected, t.projectInTemp, ''));
     const n = recentFailures(proj, 24);
     out.push(
       n >= 3

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { defaultAdapters } from '../adapters/registry.js';
 import { migrateFromOrchestrator, migrateWorkerConfigs } from '../governance/migrate.js';
 import { ensurePolicy } from '../governance/policy.js';
+import { acceptBaseline, describeDiff, verifyProtected } from '../governance/protected-state.js';
 import { startServer } from '../server/main.js';
 import { Store } from '../store/store.js';
 import { ANAFOR_VERSION, SOURCE_NOTICE } from '../version.js';
@@ -216,6 +217,23 @@ switch (cmd) {
   case 'doctor':
     process.exitCode = await runDoctor(root, rest.includes('--json'));
     break;
+  case 'protect': {
+    // Korunan durum (#110): yalnız kullanıcının kendi terminalinde (işçi koruması bu komutu engeller).
+    const pr = projectRoot();
+    if (rest[0] === 'accept') {
+      const files = acceptBaseline(pr, 'user accept (anafor protect accept)');
+      console.log(m().cli.protectAccepted(Object.keys(files).length));
+    } else {
+      const v = verifyProtected(pr);
+      if (rest.includes('--json')) console.log(JSON.stringify(v, null, 2));
+      else
+        console.log(
+          v.ok ? m().cli.protectOk : m().cli.protectDiff(v.baseline ? describeDiff(v.diff) : null),
+        );
+      process.exitCode = v.ok ? 0 : 1;
+    }
+    break;
+  }
   case 'permissions': {
     const report = collectPermissionReport(projectRoot(), Number(flag('days') ?? 7));
     if (rest.includes('--json')) console.log(JSON.stringify(report, null, 2));

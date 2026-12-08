@@ -26,6 +26,17 @@ import { git } from '../git/git.js';
 import { compilePrompt } from '../core/prompt.js';
 import { resolveEffort } from '../core/token-profile.js';
 import { recordMemoryMetric } from '../governance/memory.js';
+import {
+  describeDiff,
+  diffEmpty,
+  diffProtected,
+  ensureBaseline,
+  loadBaseline,
+  restoreProtected,
+  securityAudit,
+  snapshot,
+  type ProtectedSnapshot,
+} from '../governance/protected-state.js';
 import { ACTIVE_JOB_STATES } from '../core/states.js';
 import { isRateLimitError } from '../core/rate-limit.js';
 import { detectTestCommand, generateTestEvidenceAsync } from '../governance/evidence.js';
@@ -254,6 +265,12 @@ ${r.stderr ?? ''}`,
   const limitsBefore = currentLimits(account, opts.env);
   const startedMs = Date.now();
 
+  // Korunan durum (#110): işten önceki durum ve temel kayıt.
+  const protectedPre = {
+    base: ensureBaseline(store.paths.root),
+    snap: snapshot(store.paths.root),
+  };
+
   let handle: RunHandle;
   try {
     handle =
@@ -315,6 +332,21 @@ ${r.stderr ?? ''}`,
   }
   const outcome = await handle.done;
   learnCost();
+
+  // Korunan durum (#110): iş bittikten sonra yetki ve ayar dosyaları temel kayıtla karşılaştırılır.
+  // Fark varsa (yönetici o sırada meşru bir yazım yapmadıysa) geri yüklenir ve iş başarısız sayılır.
+  const tampered = await checkProtectedAfterJob(store.paths.root, protectedPre);
+  if (tampered) {
+    store.appendEvent(job.id, 'error', `protected_state_tampered: ${tampered}`);
+    securityAudit(store.paths.root, {
+      event: 'protected_state_tampered',
+      job_id: job.id,
+      task_id: job.taskId,
+      worker: job.worker,
+      detail: tampered,
+    });
+    return fail(m().service.protectedTampered(tampered));
+  }
 
   if (outcome.sessionRef) {
     store.patchJob(job.id, { sessionRef: outcome.sessionRef });
@@ -520,4 +552,38 @@ ${r.stderr ?? ''}`,
     settleTask(store, job.taskId);
     return store.mustGetJob(job.id);
   }
+}
+
+/**
+ * İşten sonra korunan durumu denetler (#110). Yalnız iş SÜRESİNCE olan ve Anafor'un meşru bir
+ * yazıcısından (temel kaydı güncelleyen) gelmeyen değişiklikler kurcalama sayılır; işler arasındaki
+ * kullanıcı düzenlemeleri bu denetimin konusu değildir (onları yetki kapısı ve `doctor` bildirir).
+ * Kurcalanan yollar işten önceki içeriğe (iş sırasında meşru güncellenenler temel kayda) döner.
+ */
+export async function checkProtectedAfterJob(
+  root: string,
+  pre: { snap: ProtectedSnapshot; base: ProtectedSnapshot },
+  settleMs = 300,
+): Promise<string | null> {
+  const tampered = () => {
+    const cur = snapshot(root);
+    const during = diffProtected(pre.snap, cur);
+    if (diffEmpty(during)) return null;
+    const baseNow = loadBaseline(root) ?? pre.base;
+    // Hedef: işten önceki durum + iş sırasında temel kayda meşru yansıyan güncellemeler.
+    const target: ProtectedSnapshot = { ...pre.snap };
+    for (const k of new Set([...Object.keys(baseNow), ...Object.keys(pre.base)])) {
+      if (baseNow[k]?.sha256 === pre.base[k]?.sha256) continue;
+      if (baseNow[k]) target[k] = baseNow[k];
+      else delete target[k];
+    }
+    const diff = diffProtected(target, cur);
+    return diffEmpty(diff) ? null : { target, diff };
+  };
+  if (!tampered()) return null;
+  await new Promise((r) => setTimeout(r, settleMs));
+  const t = tampered();
+  if (!t) return null;
+  restoreProtected(root, t.target);
+  return describeDiff(t.diff);
 }

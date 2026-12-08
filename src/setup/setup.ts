@@ -3,6 +3,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSyn
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { acceptBaseline } from '../governance/protected-state.js';
 import { anaforHome } from '../limits/limits.js';
 import { ANAFOR_VERSION } from '../version.js';
 import { m } from '../i18n/index.js';
@@ -54,6 +55,7 @@ export function enableAntigravity(root?: string): boolean {
     accept_terms_risk: true,
   };
   writeFileSync(file, JSON.stringify(config, null, 2) + '\n');
+  acceptBaseline(root, 'antigravity enabled');
   return true;
 }
 

@@ -220,6 +220,21 @@ To deliberately inherit the personal CLI configuration, set `"user_config": "inh
 
 `routing_mode` stays `static` by default and uses the `routing` list as is. With `adaptive`, workers that have at least three finished jobs in the same role are moved ahead by acceptance rate; those with less history keep their position in the list. The `worker_stats` MCP tool (with an optional `role` filter) shows acceptance, failure, change requests, duration and token averages.
 
+### Protected state (authorization files)
+
+Authorization and settings files (`.anafor/policy.json`, `.anafor/config.json`, `anafor.config.json`, `.anafor/grants/*.json`) are protected against workers in layers. The primary boundary is OS-level isolation. File integrity checking alone is not treated as sufficient; it is the second line of defense.
+
+| Layer | What it does | Platform |
+| --- | --- | --- |
+| OS sandbox | Codex `workspace-write`: the worker writes only to its own worktree. cirak: `workers.cirak.os_sandbox` (`auto` default, `required`, `off`) turns on the Claude Code sandbox with unsandboxed retries off. | Codex: Windows, macOS, Linux. cirak: macOS, Linux, WSL2 (not on native Windows; `required` refuses to start the worker there). |
+| Worker guard | Blocks direct tool writes to `.anafor/` files and the `anafor grant`/`anafor protect` commands. | All |
+| Authorization gate | `operation_authorize` refuses to decide while the files differ from the baseline (`.anafor/protected-baseline.json`). Grant files whose hash is not in the baseline are ignored. | All |
+| Post-job check | Restores changes made outside Anafor during a job, fails the job and logs `protected_state_tampered` to `.anafor/audit/security.jsonl`. | All |
+
+If you edited these files yourself, run `anafor protect status` in your own terminal to see the difference and `anafor protect accept` to accept it. Agents do not run this command; the worker guard blocks it. `anafor doctor` warns about a difference and about a project inside the system temp directory (the Codex sandbox treats it as writable).
+
+Benchmark and test runs set `ANAFOR_AUDIT_CONTEXT=bench|test` so their audit records go to `.anafor/audit/<context>/` and stay out of the real audit log.
+
 ## 6. Governance (commit, push, merge, deploy)
 
 1. `checkpoint`: records the git state. Does not modify the working tree.

@@ -224,6 +224,21 @@ Kişisel CLI yapılandırmasını bilinçli olarak devralmak için ilgili işçi
 
 `routing_mode` varsayılan olarak `static` kalır ve `routing` listesini aynen kullanır. `adaptive` seçildiğinde, aynı rolde en az üç bitmiş işi olan işçiler kabul oranına göre öne alınır; daha az geçmişi olanlar listede bulundukları konumu korur. `worker_stats` MCP aracı (isteğe bağlı `role` filtresiyle) kabul, hata, değişiklik isteği, süre ve token ortalamalarını gösterir.
 
+### Korunan durum (yetki dosyaları)
+
+Yetki ve ayar dosyaları (`.anafor/policy.json`, `.anafor/config.json`, `anafor.config.json`, `.anafor/grants/*.json`) işçilere karşı katmanlı korunur. Birincil sınır işletim sistemi düzeyindeki izolasyondur. Dosya bütünlüğü denetimi tek başına yeterli sayılmaz; ikinci savunma hattıdır.
+
+| Katman | Ne yapar | Platform |
+| --- | --- | --- |
+| OS sandbox | Codex `workspace-write`: işçi yalnız kendi worktree'sine yazar. cirak: `workers.cirak.os_sandbox` (`auto` varsayılan, `required`, `off`) Claude Code sandbox'ını açar, sandbox dışına yeniden deneme kapalıdır. | Codex: Windows, macOS, Linux. cirak: macOS, Linux, WSL2 (yerel Windows'ta yok; `required` orada işçiyi başlatmaz). |
+| İşçi koruması | Doğrudan araç çağrılarıyla `.anafor/` dosyalarına yazmayı ve `anafor grant`/`anafor protect` komutlarını engeller. | Tümü |
+| Yetki kapısı | `operation_authorize`, dosyalar temel kayıttan (`.anafor/protected-baseline.json`) farklıysa karar vermez. Temel kayıtta özeti olmayan grant dosyaları yok sayılır. | Tümü |
+| İş sonrası denetim | İş süresince Anafor dışından yapılan değişiklikleri geri yükler, işi başarısız sayar ve `.anafor/audit/security.jsonl` dosyasına `protected_state_tampered` yazar. | Tümü |
+
+Bu dosyaları kendiniz düzenlediyseniz kendi terminalinizde `anafor protect status` ile farkı görün, `anafor protect accept` ile kabul edin. Ajanlar bu komutu çalıştırmaz; işçi koruması engeller. `anafor doctor` farkı ve projenin sistem geçici dizininde olmasını (Codex sandbox'ı orayı yazılabilir sayar) uyarı olarak gösterir.
+
+Benchmark ve test çalıştırmaları `ANAFOR_AUDIT_CONTEXT=bench|test` ile denetim kayıtlarını `.anafor/audit/<bağlam>/` altına yazar; gerçek denetim kaydı karışmaz.
+
 ## 6. Yönetişim (commit, push, merge, deploy)
 
 1. `checkpoint`: git durumunun kaydı. Çalışma ağacını değiştirmez.

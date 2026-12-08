@@ -56,6 +56,7 @@ import {
 } from '../governance/evidence.js';
 import { ensurePolicy } from '../governance/policy.js';
 import { activeGrants, createGrant, endGrant } from '../hooks/grants.js';
+import { describeDiff, verifyProtected } from '../governance/protected-state.js';
 import { m } from '../i18n/index.js';
 import { spawnSync } from 'node:child_process';
 import { readLoopState, writeLoopState } from '../loop/state.js';
@@ -1574,6 +1575,10 @@ export class AnaforService {
     const policy = ensurePolicy(this.store.paths.anaforDir, this.store.paths.projectId);
     let cp: CheckpointMeta | null = null;
     const reasons: string[] = [];
+    // Korunan durum (#110): temel kayıtla uyuşmayan yetki dosyalarıyla karar verilmez.
+    const prot = verifyProtected(this.store.paths.root);
+    if (!prot.baseline) reasons.push(s().protectedNoBaseline);
+    else if (!prot.ok) reasons.push(s().protectedMismatch(describeDiff(prot.diff)));
     try {
       cp = readCheckpoint(this.store.paths.root, this.checkpointsDir, input.checkpoint);
     } catch (e) {

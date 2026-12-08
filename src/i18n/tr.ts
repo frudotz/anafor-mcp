@@ -105,6 +105,12 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
   },
 
   doctor: {
+    protected: 'Korunan durum',
+    protectedOk: 'yetki ve ayar dosyaları temel kayıtla uyumlu',
+    protectedChanged: (d: string) => `temel kayıttan farklı: ${d}`,
+    protectedNoBaseline: 'temel kayıt yok',
+    projectInTemp:
+      "proje sistem geçici dizininde: Codex sandbox'ı burayı yazılabilir sayar, .anafor/ OS düzeyinde korunmaz; projeyi geçici dizin dışına taşıyın",
     title: (v: string) => ` anafor doctor · v${v} `,
     sections: { Anafor: 'Anafor', Ortam: 'Ortam', Proje: 'Proje', İşçiler: 'İşçiler' },
     workersReady: (ready: number, total: number) => `İşçiler (${ready}/${total} hazır)`,
@@ -193,6 +199,13 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
   },
 
   cli: {
+    protectAccepted: (n: number) =>
+      `Korunan durum temel kaydı güncellendi (${n} dosya). Yetki kararları bu duruma göre verilir.`,
+    protectOk: 'Korunan durum temel kayıtla uyumlu.',
+    protectDiff: (d: string | null) =>
+      d === null
+        ? 'Korunan durum için temel kayıt yok. Kontrol edip `anafor protect accept` çalıştırın.'
+        : `Korunan durum temel kayıttan farklı: ${d}. Değişikliği siz yaptıysanız \`anafor protect accept\`.`,
     loopUsage:
       'loop start "<hedef>" | --backlog <dosya> [--profile saver|balanced|quality] [--model M] [--auto-resume] [--max-cycles N] [--until ISO] [--detach] | status | pause | resume | stop (mevcut tur bitince durur)',
     watchdogUsage: 'Kullanım: anafor loop watchdog install|uninstall|status',
@@ -652,6 +665,12 @@ PR açarken açıklamanın sonuna şu atıf satırını ekle: ${'<img src="https
   },
 
   service: {
+    protectedTampered: (d: string) =>
+      `İşçi Anafor'un korunan yetki veya ayar dosyalarını değiştirdi; dosyalar geri yüklendi ve iş başarısız sayıldı (${d}).`,
+    protectedMismatch: (d: string) =>
+      `Korunan yetki veya ayar dosyaları temel kayıttan farklı (${d}); yetki kararı verilmez. Değişikliği siz yaptıysanız kendi terminalinizde \`anafor protect accept\` çalıştırın.`,
+    protectedNoBaseline:
+      'Korunan durum için temel kayıt yok; yetki kararı verilmez. `anafor protect accept` çalıştırın.',
     dispatchOverlap: (taskId: string, files: string) =>
       `Dosya çakışması: ${taskId} göreviyle ${files}; önce o görevi birleştirmeyi ya da sıralı çalıştırmayı düşünün.`,
     autoContinueInstructions: (items: string, check: string) =>

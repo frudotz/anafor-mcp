@@ -88,6 +88,8 @@ export interface WorkerSettings {
   user_config?: 'isolate' | 'inherit';
   /** cirak, `isolate` modu: işçide açık kalacak kullanıcı eklentileri (`ad@marketplace`; varsayılan yok). */
   plugins?: string[];
+  /** cirak: işletim sistemi sandbox'ı (#110): `auto` (varsayılan; macOS/Linux), `required`, `off`. */
+  os_sandbox?: 'auto' | 'required' | 'off';
   /** Antigravity: headless modda izin verilen BİREBİR komutlar (test_command otomatik eklenir). */
   allowed_commands?: string[];
   /** Akıl yürütme düzeyi: tek değer veya rol başına (token_profile'ı ezer). */

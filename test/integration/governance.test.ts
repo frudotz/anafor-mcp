@@ -7,6 +7,7 @@ import { git } from '../../src/git/git.js';
 import { migrateFromOrchestrator } from '../../src/governance/migrate.js';
 import type { OperationInput } from '../../src/governance/operations.js';
 import { policyPath } from '../../src/governance/policy.js';
+import { acceptBaseline } from '../../src/governance/protected-state.js';
 import { AnaforService, inProcessLauncher } from '../../src/server/service.js';
 import { Store } from '../../src/store/store.js';
 import { tempDir } from '../helpers.js';
@@ -90,6 +91,11 @@ describe('yönetişim (F5)', () => {
     const p = JSON.parse(readFileSync(policyPath(store.paths.anaforDir), 'utf8'));
     p.allowed_push_branches = ['main'];
     writeFileSync(policyPath(store.paths.anaforDir), JSON.stringify(p));
+    // Korunan durum (#110): elle düzenlenen politika kullanıcı kabul edene kadar kullanılmaz.
+    const pending = svc.operationAuthorize(push);
+    expect(pending.authorized).toBe(false);
+    expect(pending.reasons.join(' ')).toContain('anafor protect accept');
+    acceptBaseline(t.dir, 'test: user accept');
     expect(svc.operationAuthorize(push).authorized).toBe(true);
   });
 
