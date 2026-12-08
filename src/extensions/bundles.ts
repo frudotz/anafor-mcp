@@ -104,6 +104,20 @@ export function quickDigest(dir: string): string {
 
 const fullDigest = (dir: string) => hashTree(dir, BUNDLE_SKIP);
 
+/** Pakette vendored bağımlılık dizini (node_modules, .venv) var mı? */
+export function hasVendored(dir: string): boolean {
+  const walk = (d: string): boolean => {
+    for (const name of readdirSync(d)) {
+      if (name === '.git') continue;
+      if (name === 'node_modules' || name === '.venv') return true;
+      const st = lstatSync(join(d, name), { throwIfNoEntry: false });
+      if (st?.isDirectory() && walk(join(d, name))) return true;
+    }
+    return false;
+  };
+  return walk(dir);
+}
+
 /** Paketin bileşen sayımı (kayıt ve rapor için). */
 export function bundleComponents(dir: string): BundleComponents {
   const count = (sub: string, pick: (n: string, p: string) => boolean) => {

@@ -445,6 +445,8 @@ Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-ri
   },
 
   gate: {
+    bundleVendored:
+      'the bundle contains node_modules/.venv: SkillSpector does not scan their content, the digest only pins it',
     bundleMissing: (id: string) =>
       `Installed plugin bundle not found: ${id} (Claude Code plugins/installed_plugins.json).`,
     bundleChanged: (id: string) =>

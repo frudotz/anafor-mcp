@@ -1,4 +1,4 @@
-import { bundleFields, installedClaudeBundles } from './bundles.js';
+import { bundleFields, hasVendored, installedClaudeBundles } from './bundles.js';
 import { spawnSync } from 'node:child_process';
 import {
   cpSync,
@@ -226,12 +226,21 @@ export function adoptBundle(id: string, o: GateOptions & { configDir?: string })
     return { status: 'error', name: id, reason: (e as Error).message };
   }
   // Her kurulum ayrı taranır; ilk izin vermeyen sonuç karar verir.
+  // Kayıt en kötü taramayı taşır (riskli kabul, temiz bir sonraki taramayla silinmez).
   let scan: ScanResult = scanWith(o, b.installs[0]!.path);
   let d = decideGate(scan, !!o.acceptRisk);
   for (const inst of b.installs.slice(1)) {
     if (d.action !== 'allow') break;
-    scan = scanWith(o, inst.path);
-    d = decideGate(scan, !!o.acceptRisk);
+    const s2 = scanWith(o, inst.path);
+    const d2 = decideGate(s2, !!o.acceptRisk);
+    const worse =
+      d2.action !== 'allow' ||
+      (d2.decision === 'accepted-risk' && d.decision !== 'accepted-risk') ||
+      (s2.ok && scan.ok && s2.score > scan.score && d2.decision === d.decision);
+    if (worse) {
+      scan = s2;
+      d = d2;
+    }
   }
   if (d.action !== 'allow')
     return {
@@ -264,10 +273,12 @@ export function adoptBundle(id: string, o: GateOptions & { configDir?: string })
     },
     o.env,
   );
+  // SkillSpector vendored dizinlerin (node_modules, .venv) içeriğini taramaz; özet onları sabitler.
+  const vendored = b.installs.some((i) => hasVendored(i.path));
   return {
     status: 'installed',
     name: id,
-    reason: d.reason,
+    reason: vendored ? `${d.reason}; ${m().gate.bundleVendored}` : d.reason,
     scan,
     dest: b.installs.map((i) => i.path).join(', '),
   };

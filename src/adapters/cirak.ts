@@ -280,6 +280,12 @@ export class CirakAdapter implements WorkerAdapter {
       for (const id of [...allowed]) {
         const b = installed.get(id);
         if (!b && id.endsWith('@builtin')) continue;
+        // Hiçbir ayarda açık olmayan kimlik yüklenmez: özet hesaplanmadan kapatılır.
+        if (!enabled.includes(id)) {
+          allowed.delete(id);
+          disabled.push(id);
+          continue;
+        }
         if (!b || bundleStatus(b, undefined, full) !== 'ok') {
           allowed.delete(id);
           disabled.push(id);

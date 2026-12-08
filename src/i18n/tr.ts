@@ -439,6 +439,8 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
   },
 
   gate: {
+    bundleVendored:
+      'pakette node_modules/.venv var: SkillSpector bu dizinlerin içeriğini taramaz, yalnız özet sabitlenir',
     bundleMissing: (id: string) =>
       `Kurulu eklenti paketi bulunamadı: ${id} (Claude Code plugins/installed_plugins.json).`,
     bundleChanged: (id: string) =>
