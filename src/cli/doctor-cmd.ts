@@ -1,5 +1,6 @@
 import { tmpdir } from 'node:os';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { chainFiles, verifyChain } from '../governance/audit-chain.js';
 import { describeDiff, verifyProtected } from '../governance/protected-state.js';
 import { workerBundleIds } from '../extensions/bundles.js';
 import { spawnSync } from 'node:child_process';
@@ -163,6 +164,34 @@ export async function collectChecks(dir: string, spin = true): Promise<Check[]> 
             t.protected,
             prot.baseline ? t.protectedChanged(describeDiff(prot.diff)) : t.protectedNoBaseline,
             'anafor protect status → anafor protect accept',
+          ),
+    );
+    // Denetim kaydı zinciri (#119).
+    const chains = chainFiles(join(proj, '.anafor', 'audit')).map(verifyChain);
+    const broken = chains.filter((c) => c.broken.length);
+    out.push(
+      broken.length
+        ? chk(
+            'AUDIT_CHAIN_BROKEN',
+            'Proje',
+            'fail',
+            t.auditChain,
+            t.auditChainBroken(
+              broken
+                .map((c) => `${relative(proj, c.file)}: ${c.broken.slice(0, 5).join(', ')}`)
+                .join('; '),
+            ),
+            '',
+          )
+        : chk(
+            'AUDIT_CHAIN_OK',
+            'Proje',
+            'ok',
+            t.auditChain,
+            t.auditChainOk(
+              chains.reduce((a, c) => a + c.chained, 0),
+              chains.reduce((a, c) => a + c.legacy, 0),
+            ),
           ),
     );
     if (insideTemp(proj))

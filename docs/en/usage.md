@@ -318,7 +318,7 @@ Benchmark and test runs set `ANAFOR_AUDIT_CONTEXT=bench|test` so their audit rec
 
      **Boundary:** Anafor does not run `gh pr merge --admin` itself. This gate is a decision and audit point that checks the manager's declarations and evidence files; GitHub rules and the provider's permission mechanism still apply separately.
 3. Perform the operation with the project's normal tools.
-4. `operation_record`: every successful, failed and blocked attempt is written to the append-only `.anafor/audit/operations.jsonl`.
+4. `operation_record`: every successful, failed and blocked attempt is written to the append-only `.anafor/audit/operations.jsonl`. Each record carries the SHA-256 digest of the previous line in `prev_sha256` (#119). `anafor doctor` verifies the chain (`AUDIT_CHAIN_OK` / `AUDIT_CHAIN_BROKEN`): deleting, changing or inserting a record in the middle becomes visible. The chain makes tampering visible but does not prevent it: someone who rewrites the whole file can rebuild the chain, and deleting records at the end does not break it. Records written before this feature count as pre-chain.
 
 No destructive automatic recovery (`reset --hard`, force push, mass deletion) is performed. Rollback is done with `git revert`.
 

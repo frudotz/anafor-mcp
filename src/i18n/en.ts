@@ -110,6 +110,11 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
 
   doctor: {
     protected: 'Protected state',
+    auditChain: 'Audit log chain',
+    auditChainOk: (chained: number, legacy: number) =>
+      `chain intact (${chained} chained, ${legacy} pre-chain records)`,
+    auditChainBroken: (where: string) =>
+      `chain broken; a record may have been deleted, changed or inserted: ${where}`,
     protectedOk: 'authorization and settings files match the baseline',
     protectedChanged: (d: string) => `differs from the baseline: ${d}`,
     protectedNoBaseline: 'no baseline',

@@ -108,6 +108,11 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
 
   doctor: {
     protected: 'Korunan durum',
+    auditChain: 'Denetim kaydı zinciri',
+    auditChainOk: (chained: number, legacy: number) =>
+      `zincir sağlam (${chained} zincirli, ${legacy} zincir öncesi kayıt)`,
+    auditChainBroken: (where: string) =>
+      `zincir bozuk; kayıt silinmiş, değiştirilmiş ya da araya eklenmiş olabilir: ${where}`,
     protectedOk: 'yetki ve ayar dosyaları temel kayıtla uyumlu',
     protectedChanged: (d: string) => `temel kayıttan farklı: ${d}`,
     protectedNoBaseline: 'temel kayıt yok',

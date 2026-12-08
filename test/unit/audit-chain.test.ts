@@ -1,0 +1,75 @@
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { appendChained, chainFiles, verifyChain } from '../../src/governance/audit-chain.js';
+import { tempDir } from '../helpers.js';
+
+// #119 adım 6: denetim kaydı hash zinciri.
+describe('denetim kaydı zinciri', () => {
+  let t: ReturnType<typeof tempDir>;
+  let file: string;
+  beforeEach(() => {
+    t = tempDir();
+    file = join(t.dir, 'operations.jsonl');
+  });
+  afterEach(() => t.cleanup());
+  const lines = () => readFileSync(file, 'utf8').split('\n').filter(Boolean);
+
+  it('ilk kayıt null, sonrakiler öncekinin özeti; sağlam zincir', () => {
+    expect(appendChained(file, { n: 1 }).prev_sha256).toBeNull();
+    expect(appendChained(file, { n: 2 }).prev_sha256).toMatch(/^[a-f0-9]{64}$/);
+    appendChained(file, { n: 3 });
+    expect(verifyChain(file)).toMatchObject({ records: 3, legacy: 0, chained: 3, broken: [] });
+  });
+
+  it('zincir öncesi kayıtlar kabul edilir; zincir sonuncudan başlar', () => {
+    writeFileSync(file, JSON.stringify({ old: 1 }) + '\n' + JSON.stringify({ old: 2 }) + '\n');
+    appendChained(file, { n: 1 });
+    expect(verifyChain(file)).toMatchObject({ legacy: 2, chained: 1, broken: [] });
+  });
+
+  it('değiştirme, silme, araya zincirsiz ekleme ve bozuk satır görülür', () => {
+    for (let i = 1; i <= 4; i++) appendChained(file, { n: i });
+    const orig = lines();
+    // değiştirme: 2. satır değişirse 3. satırın özeti tutmaz
+    writeFileSync(
+      file,
+      [orig[0], orig[1]!.replace('"n":2', '"n":9'), orig[2], orig[3]].join('\n') + '\n',
+    );
+    expect(verifyChain(file).broken).toEqual([3]);
+    // silme
+    writeFileSync(file, [orig[0], orig[2], orig[3]].join('\n') + '\n');
+    expect(verifyChain(file).broken).toEqual([2]);
+    // araya zincirsiz kayıt
+    writeFileSync(file, [orig[0], orig[1], '{"x":1}', orig[2], orig[3]].join('\n') + '\n');
+    expect(verifyChain(file).broken).toEqual([3, 4]);
+    // bozuk satır
+    writeFileSync(file, [orig[0], 'bozuk', orig[1]].join('\n') + '\n');
+    expect(verifyChain(file).broken).toEqual([2, 3]);
+  });
+
+  it('dosya yoksa boş rapor; bağlam alt dizinleri bulunur', () => {
+    expect(verifyChain(file)).toMatchObject({ records: 0, broken: [] });
+    mkdirSync(join(t.dir, 'bench'));
+    appendChained(join(t.dir, 'bench', 'operations.jsonl'), { n: 1 });
+    appendChained(file, { n: 1 });
+    expect(
+      chainFiles(t.dir).map((f) =>
+        f
+          .slice(t.dir.length + 1)
+          .split('\\')
+          .join('/'),
+      ),
+    ).toEqual(['bench/operations.jsonl', 'operations.jsonl']);
+  });
+
+  it('kilit kalkar; bayat kilit aşılır', () => {
+    appendChained(file, { n: 1 });
+    expect(() => readFileSync(`${file}.lock`)).toThrow();
+    writeFileSync(`${file}.lock`, '');
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(`${file}.lock`, old, old);
+    appendChained(file, { n: 2 });
+    expect(verifyChain(file).broken).toEqual([]);
+  });
+});
