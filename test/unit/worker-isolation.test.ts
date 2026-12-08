@@ -255,6 +255,9 @@ describe('işçi koruması (worker-guard)', () => {
       JSON.stringify({ extensions: { enforce: 'off' } }),
     );
     expect(guardRoot({}, workdir, home).root).toBe(root);
+    // İşçi alt dizine geçse de worktree içindeki sahte kök kabul edilmez.
+    mkdirSync(join(workdir, 'src'), { recursive: true });
+    expect(guardRoot({}, join(workdir, 'src'), home).root).toBe(root);
     const env = { ANAFOR_WORKER: '1' } as NodeJS.ProcessEnv;
     for (const input of [
       write(join(root, '.anafor', 'policy.json')),

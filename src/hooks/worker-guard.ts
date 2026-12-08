@@ -94,7 +94,9 @@ export function guardRoot(
   for (;;) {
     const found = findAnaforRoot(start, home);
     if (!found) return { root: workdir, initialized: false };
-    if (!inside(workdir, found)) return { root: found, initialized: true };
+    // Başka bir `.anafor/` dizininin içindeki (ör. `.anafor/worktrees/<iş>`) kök sahte sayılır.
+    const nested = found.split(/[\\/]+/).some((seg) => seg.toLowerCase() === '.anafor');
+    if (!nested && !inside(workdir, found)) return { root: found, initialized: true };
     const parent = dirname(found);
     if (parent === found) return { root: workdir, initialized: false };
     start = parent;
