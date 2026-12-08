@@ -1,3 +1,4 @@
+import { appendChained } from './audit-chain.js';
 import { acceptBaseline } from './protected-state.js';
 import {
   appendFileSync,
@@ -71,7 +72,8 @@ const readJson = <T>(p: string): T | null => {
 const isDefaultPolicy = (p: OperationPolicy, projectId: string) =>
   JSON.stringify(p) === JSON.stringify(defaultPolicy(projectId));
 
-function appendLines(from: string, to: string, extra: object): number {
+/** `chained`: hash zincirli dosyalara (denetim kaydı, #119) zincire bağlanarak eklenir. */
+function appendLines(from: string, to: string, extra: object, chained = false): number {
   if (!existsSync(from)) return 0;
   const lines = readFileSync(from, 'utf8')
     .replace(/^﻿/, '')
@@ -84,7 +86,8 @@ function appendLines(from: string, to: string, extra: object): number {
     } catch {
       continue;
     }
-    appendFileSync(to, JSON.stringify({ ...rec, ...extra }) + '\n');
+    if (chained) appendChained(to, { ...rec, ...extra });
+    else appendFileSync(to, JSON.stringify({ ...rec, ...extra }) + '\n');
   }
   return lines.length;
 }
@@ -177,6 +180,7 @@ export function migrateFromOrchestrator(store: Store): MigrationReport {
     join(src, 'audit', 'operations.jsonl'),
     join(store.paths.auditDir, 'operations.jsonl'),
     { migrated_from: 'orchestrator' },
+    true,
   );
 
   const cpSrc = join(src, 'checkpoints');

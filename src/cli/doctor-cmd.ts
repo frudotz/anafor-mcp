@@ -181,7 +181,7 @@ export async function collectChecks(dir: string, spin = true): Promise<Check[]> 
                 .map((c) => `${relative(proj, c.file)}: ${c.broken.slice(0, 5).join(', ')}`)
                 .join('; '),
             ),
-            '',
+            t.auditChainFix,
           )
         : chk(
             'AUDIT_CHAIN_OK',

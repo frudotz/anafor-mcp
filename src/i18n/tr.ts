@@ -111,6 +111,8 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
     auditChain: 'Denetim kaydı zinciri',
     auditChainOk: (chained: number, legacy: number) =>
       `zincir sağlam (${chained} zincirli, ${legacy} zincir öncesi kayıt)`,
+    auditChainFix:
+      'Kullanıcı: listelenen satırları inceleyin. Çökmeden kalan yarım son satırsa ya da kurcalama açıklandıysa dosyayı arşivleyip (ör. operations.jsonl → operations-<tarih>.jsonl) yeni kayıt başlatın. Ajanlar kaydı düzeltmez.',
     auditChainBroken: (where: string) =>
       `zincir bozuk; kayıt silinmiş, değiştirilmiş ya da araya eklenmiş olabilir: ${where}`,
     protectedOk: 'yetki ve ayar dosyaları temel kayıtla uyumlu',

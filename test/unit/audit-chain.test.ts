@@ -1,7 +1,9 @@
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { appendChained, chainFiles, verifyChain } from '../../src/governance/audit-chain.js';
+import { migrateFromOrchestrator } from '../../src/governance/migrate.js';
+import { Store } from '../../src/store/store.js';
 import { tempDir } from '../helpers.js';
 
 // #119 adım 6: denetim kaydı hash zinciri.
@@ -71,5 +73,42 @@ describe('denetim kaydı zinciri', () => {
     utimesSync(`${file}.lock`, old, old);
     appendChained(file, { n: 2 });
     expect(verifyChain(file).broken).toEqual([]);
+    expect(readdirSync(t.dir).filter((n) => n.includes('.lock'))).toEqual([]);
+    expect(lines().every((l) => !l.includes('chain_lock'))).toBe(true);
+  });
+
+  it('büyük dosyada son satır doğru bulunur (yalnız son kısım okunur)', () => {
+    const big = Array.from({ length: 3000 }, (_, i) => JSON.stringify({ i, pad: 'x'.repeat(40) }));
+    writeFileSync(file, big.join('\n') + '\n');
+    appendChained(file, { n: 1 });
+    expect(verifyChain(file)).toMatchObject({ legacy: 3000, chained: 1, broken: [] });
+    // Son satır 64 KB'tan uzunsa parça büyütülür.
+    appendChained(file, { long: 'y'.repeat(200_000) });
+    appendChained(file, { n: 2 });
+    expect(verifyChain(file).broken).toEqual([]);
+  });
+});
+
+describe('göç ve zincir (#131 M1)', () => {
+  let t: ReturnType<typeof tempDir>;
+  afterEach(() => t.cleanup());
+
+  it('zincirli kayda eski kayıtların göçü zinciri bozmaz', () => {
+    t = tempDir();
+    const store = new Store(t.dir);
+    try {
+      const file = join(store.paths.auditDir, 'operations.jsonl');
+      mkdirSync(store.paths.auditDir, { recursive: true });
+      appendChained(file, { n: 1 });
+      appendChained(file, { n: 2 });
+      const old = join(t.dir, '.orchestrator', 'audit');
+      mkdirSync(old, { recursive: true });
+      writeFileSync(join(old, 'operations.jsonl'), '{"old":1}\n{"old":2}\n');
+      migrateFromOrchestrator(store);
+      const r = verifyChain(file);
+      expect(r).toMatchObject({ records: 4, chained: 4, broken: [] });
+    } finally {
+      store.close();
+    }
   });
 });
