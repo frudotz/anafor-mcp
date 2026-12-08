@@ -1590,6 +1590,14 @@ export class AnaforService {
         checkpoint: cp,
         lastImplementationAt: impl.length ? impl[impl.length - 1]!.endedAt : null,
         workerProcess: process.env.ANAFOR_WORKER === '1',
+        developers: [
+          ...new Set(
+            this.store
+              .listJobs({ taskId: input.task_id })
+              .filter((j) => j.role === 'implementation' || j.role === 'test')
+              .map((j) => j.worker),
+          ),
+        ],
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
     return {

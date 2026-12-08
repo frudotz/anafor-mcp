@@ -21,8 +21,11 @@ describe('yönetici birleştirme istisnası', () => {
   beforeEach(() => {
     t = tempDir();
     mkdirSync(join(t.dir, 'evidence'));
-    for (const f of ['tests.txt', 'scan.txt', 'review.md'])
-      writeFileSync(join(t.dir, 'evidence', f), 'ok\n');
+    for (const f of ['tests.txt', 'scan.txt']) writeFileSync(join(t.dir, 'evidence', f), 'ok\n');
+    writeFileSync(
+      join(t.dir, 'evidence', 'review.md'),
+      `Reviewed commit ${HEAD.slice(0, 7)}\nVERDICT: approve\nUnresolved max severity: low\n`,
+    );
     policy = {
       ...defaultPolicy('p1'),
       allowed_merge_branches: ['main'],
@@ -109,6 +112,45 @@ describe('yönetici birleştirme istisnası', () => {
       /tekrarlanmalı/,
     );
     expect(adminMergeReasons(input({ reviewed_commit: HEAD.slice(0, 7) }), ctx)).toEqual([]);
+    for (const short of ['a', 'a1b2', 'a1b2c3'])
+      expect(adminMergeReasons(input({ reviewed_commit: short }), ctx).join(), short).toMatch(
+        /tekrarlanmalı/,
+      );
+  });
+
+  it('inceleyici görevde kod geliştiren işçi ya da onun takma adı olamaz', () => {
+    const c = { ...ctx, developers: ['codex', 'cirak'] };
+    for (const reviewer of ['codex', ' CODEX ', 'codex-2', 'cirak'])
+      expect(adminMergeReasons(input({ reviewer }), c).join(), reviewer).toMatch(/bağımsız/);
+    expect(adminMergeReasons(input(), c)).toEqual([]);
+  });
+
+  it('inceleme kanıtı incelenen commit ve seviyeyi içermeli, başka kanıt dosyası olamaz', () => {
+    writeFileSync(join(t.dir, 'evidence', 'other.md'), 'genel not\n');
+    const r = adminMergeReasons(input({ independent_review_evidence: 'evidence/other.md' }), ctx);
+    expect(r.join()).toMatch(/commit/);
+    expect(r.join()).toMatch(/seviyesini/);
+    expect(
+      adminMergeReasons(input({ independent_review_evidence: 'evidence/tests.txt' }), ctx).join(),
+    ).toMatch(/ayrı bir dosya/);
+  });
+
+  it('bozuk politika bloğu reddedilir', () => {
+    const good = policy.admin_merge_exception!;
+    for (const bad of [
+      { max_unresolved_severity: undefined },
+      { max_unresolved_severity: 'critical' },
+      { max_unresolved_severity: 'HIGH' },
+      { base_branches: undefined },
+      { repository: '' },
+      { bypass: 'status_checks' },
+    ]) {
+      policy.admin_merge_exception = { ...good, ...bad } as never;
+      expect(
+        adminMergeReasons(input({ unresolved_max_severity: 'critical' }), ctx).join(),
+        JSON.stringify(bad),
+      ).toMatch(/biçimi geçersiz/);
+    }
   });
 
   it('çözülmemiş yüksek veya kritik bulgu varsa ret; seviye zorunlu', () => {
@@ -116,6 +158,10 @@ describe('yönetici birleştirme istisnası', () => {
       /high/,
     );
     expect(adminMergeReasons(input({ unresolved_max_severity: 'critical' }), ctx)).not.toEqual([]);
+    writeFileSync(
+      join(t.dir, 'evidence', 'review.md'),
+      `Reviewed commit ${HEAD.slice(0, 7)}\nUnresolved max severity: medium\n`,
+    );
     expect(adminMergeReasons(input({ unresolved_max_severity: 'medium' }), ctx)).toEqual([]);
     expect(adminMergeReasons(input({ unresolved_max_severity: undefined }), ctx).join()).toMatch(
       /seviyesi/,
@@ -137,11 +183,6 @@ describe('yönetici birleştirme istisnası', () => {
     expect(authorizeOperation(input(), ctx).join()).toMatch(/allowed_merge_branches/);
   });
 
-  it('istisna yalnız insan incelemesini kapsayabilir', () => {
-    policy.admin_merge_exception!.bypass = 'status_checks' as never;
-    expect(adminMergeReasons(input(), ctx).join()).toMatch(/yalnız zorunlu insan/);
-  });
-
   it('başarılı yönetici birleştirme kaydı gerekçe, inceleme ve test kanıtı içerir', () => {
     const audit = join(t.dir, 'audit');
     expect(() =>
@@ -151,6 +192,19 @@ describe('yönetici birleştirme istisnası', () => {
         { root: t.dir, projectId: 'p1' },
       ),
     ).toThrow(/Yönetici birleştirme kaydı/);
+    for (const over of [
+      { unresolved_max_severity: undefined },
+      { unresolved_max_severity: 'high' as const },
+      { independent_review_evidence: 'evidence/yok.md' },
+      { reviewed_commit: 'a1' },
+    ])
+      expect(() =>
+        recordOperation(
+          audit,
+          { ...input(over), outcome: 'succeeded', result_summary: 'merged' },
+          { root: t.dir, projectId: 'p1' },
+        ),
+      ).toThrow(/Yönetici birleştirme kaydı/);
     recordOperation(
       audit,
       { ...input(), outcome: 'succeeded', result_summary: 'merged', reference: 'https://x/pr/1' },
