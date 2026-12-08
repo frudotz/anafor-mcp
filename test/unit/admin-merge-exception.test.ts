@@ -245,6 +245,10 @@ describe('yönetici birleştirme istisnası', () => {
       { ...input(), outcome: 'succeeded', result_summary: 'merged', reference: 'https://x/pr/1' },
       { root: t.dir, projectId: 'p1' },
     );
+    // L-a: yetki tek kullanımlık; aynı yetkiyle ikinci birleştirme kaydı reddedilir.
+    expect(() => recordOperation(audit, ok, { root: t.dir, projectId: 'p1' })).toThrow(
+      /match-head-commit/,
+    );
     const lines = readFileSync(join(audit, 'operations.jsonl'), 'utf8').trim().split(/\r?\n/);
     expect(JSON.parse(lines[0]!)).toMatchObject({
       kind: 'merge-authorization',

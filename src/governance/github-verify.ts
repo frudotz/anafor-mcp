@@ -101,6 +101,7 @@ interface CheckRun {
   status: string;
   conclusion: string | null;
   app?: { id?: number } | null;
+  check_suite?: { id?: number | null } | null;
 }
 
 /** HEAD üzerindeki tüm check-run'lar ve eski durumlar; sayfalanamayan fazlalık reddedilir. */
@@ -130,11 +131,13 @@ export function headRuns(
 }
 
 /**
- * Bir zorunlu kontrolün sonucu (#134 H1, M1):
- * - kaynak uygulama sabitlenmişse yalnız o uygulamanın çalıştırmaları sayılır; en son (`id`) esas;
- * - sabitlenmemişse o adı taşıyan TÜM çalıştırmalar başarılı olmalı (aynı adlı başka bir iş
- *   sonucu gölgeleyemez);
- * - tamamlanmamış herhangi bir çalıştırma beklemede sayılır;
+ * Bir zorunlu kontrolün sonucu (#134 H1, M1, M-a):
+ * - kaynak uygulama sabitlenmişse yalnız o uygulamanın çalıştırmaları sayılır;
+ * - çalıştırmalar `check_suite` (iş akışı çalıştırması) başına gruplanır; her grupta en son
+ *   çalıştırma (`id`) esastır ve TÜM gruplar başarılı olmalıdır. Böylece PR dalına eklenen aynı
+ *   adlı ikinci bir iş akışı (aynı uygulama, ör. GitHub Actions) başarısızlığı gölgeleyemez;
+ *   aynı iş akışının meşru yeniden çalıştırması ise önceki başarısızlığın yerine geçer;
+ * - en son çalıştırması tamamlanmamış grup beklemede sayılır;
  * - eski durum API'si yalnız uygulama sabitlenmemişse ve o adda check-run yoksa sayılır.
  */
 export function checkResult(
@@ -145,13 +148,17 @@ export function checkResult(
   const named = runs.filter((r) => r.name === req.context);
   const mine = req.appId === null ? named : named.filter((r) => r.app?.id === req.appId);
   if (!mine.length) return req.appId === null ? (statuses[req.context] ?? 'missing') : 'missing';
-  const pending = mine.find((r) => r.status !== 'completed');
-  if (pending) return pending.status;
-  if (req.appId !== null) {
-    const latest = mine.reduce((a, b) => (b.id > a.id ? b : a));
-    return latest.conclusion ?? 'none';
+  const latest = new Map<string, CheckRun>();
+  for (const r of mine) {
+    // Grup bilgisi yoksa her çalıştırma kendi grubudur (daha katı).
+    const k = r.check_suite?.id != null ? `s${r.check_suite.id}` : `r${r.id}`;
+    const cur = latest.get(k);
+    if (!cur || r.id > cur.id) latest.set(k, r);
   }
-  const bad = mine.find((r) => r.conclusion !== 'success');
+  const heads = [...latest.values()];
+  const pending = heads.find((r) => r.status !== 'completed');
+  if (pending) return pending.status;
+  const bad = heads.find((r) => r.conclusion !== 'success');
   return bad ? (bad.conclusion ?? 'none') : 'success';
 }
 

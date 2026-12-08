@@ -23,12 +23,14 @@ const run = (
   conclusion: string | null,
   app = ACTIONS,
   status = 'completed',
+  suite: number | null = null,
 ) => ({
   id,
   name,
   status,
   conclusion,
   app: { id: app },
+  check_suite: suite === null ? null : { id: suite },
 });
 const pinned = (app: number) => [
   {
@@ -73,8 +75,22 @@ describe('GitHub doğrulaması', () => {
       run(3, 'guard', 'success', OTHER),
     ];
     expect(why({ rules: pinned(ACTIONS), checkRuns: runs })).toMatch(/guard@app15368=failure/);
-    // Aynı uygulamada yeniden çalıştırma başarılıysa (daha büyük id) geçer.
-    expect(why({ rules: pinned(ACTIONS), checkRuns: [...runs, run(4, 'guard', 'success')] })).toBe(
+    // M-a: aynı uygulamada ikinci bir iş akışı (farklı suite) başarısızlığı gölgeleyemez.
+    const suites = [
+      run(1, 'check', 'success', ACTIONS, 'completed', 100),
+      run(2, 'guard', 'failure', ACTIONS, 'completed', 100),
+      run(5, 'guard', 'success', ACTIONS, 'completed', 200),
+    ];
+    expect(why({ rules: pinned(ACTIONS), checkRuns: suites })).toMatch(/guard@app15368=failure/);
+    // L-b: aynı suite içinde meşru yeniden çalıştırma (daha büyük id) önceki başarısızlığın yerine geçer.
+    const rerun = [...suites.slice(0, 2), run(6, 'guard', 'success', ACTIONS, 'completed', 100)];
+    expect(why({ rules: pinned(ACTIONS), checkRuns: rerun })).toBe('');
+    expect(why({ checkRuns: rerun })).toBe('');
+    // Suite bilgisi yoksa her çalıştırma ayrı sayılır (katı).
+    expect(
+      why({ rules: pinned(ACTIONS), checkRuns: [...runs, run(4, 'guard', 'success')] }),
+    ).toMatch(/guard@app15368=failure/);
+    expect(why({ rules: pinned(ACTIONS), checkRuns: [runs[0]!, run(4, 'guard', 'success')] })).toBe(
       '',
     );
     expect(
@@ -116,8 +132,8 @@ describe('GitHub doğrulaması', () => {
         rules: pinned(ACTIONS),
         checkRuns: [
           run(1, 'check', 'success'),
-          run(2, 'guard', 'success'),
-          run(3, 'guard', null, ACTIONS, 'queued'),
+          run(2, 'guard', 'success', ACTIONS, 'completed', 100),
+          run(3, 'guard', null, ACTIONS, 'queued', 100),
         ],
       }),
     ).toMatch(/guard@app15368=queued/);

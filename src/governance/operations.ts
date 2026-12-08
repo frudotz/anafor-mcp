@@ -417,27 +417,45 @@ export function recordMergeAuthorization(
   });
 }
 
-/** Görev için yetki verilmiş (GitHub doğrulamalı) tam HEAD bu mu? */
+/**
+ * Görev için yetki verilmiş (GitHub doğrulamalı) tam HEAD bu mu? Bir yetki tek kullanımlıktır
+ * (#134 L-a): yetkiden sonra aynı görev ve commit için başarılı yönetici birleştirme kaydı varsa ret.
+ * Zincir kurcalamayı fark edilir kılar, değiştirilemez kılmaz: kayıt dosyasına yazabilen biri sahte
+ * yetki ekleyebilir (bkz. denetim zinciri sınırları).
+ */
 function authorizedHead(file: string, taskId: string, hash: string): boolean {
   if (!/^[a-f0-9]{40}$/.test(hash)) return false;
   let lines: string[];
   try {
-    lines = readFileSync(file, 'utf8').split('\n');
+    lines = readFileSync(file, 'utf8').split(/\r?\n/);
   } catch {
     return false;
   }
+  let open = false;
   for (const l of lines) {
+    let r: {
+      kind?: string;
+      task_id?: string;
+      github?: { head?: string };
+      admin_override?: boolean;
+      outcome?: string;
+      operation?: string;
+      commit_or_artifact_hash?: string | null;
+    };
     try {
-      const r = JSON.parse(l) as { kind?: string; task_id?: string; github?: { head?: string } };
-      if (
-        r.kind === 'merge-authorization' &&
-        r.task_id === taskId &&
-        r.github?.head?.toLowerCase() === hash
-      )
-        return true;
+      r = JSON.parse(l);
     } catch {
-      // boş ya da bozuk satır
+      continue; // boş ya da bozuk satır
     }
+    if (r.task_id !== taskId) continue;
+    if (r.kind === 'merge-authorization' && r.github?.head?.toLowerCase() === hash) open = true;
+    else if (
+      r.admin_override &&
+      r.operation === 'merge' &&
+      r.outcome === 'succeeded' &&
+      r.commit_or_artifact_hash === hash
+    )
+      open = false;
   }
-  return false;
+  return open;
 }
