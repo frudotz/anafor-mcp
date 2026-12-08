@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   adminMergeReasons,
   authorizeOperation,
+  recordMergeAuthorization,
   recordOperation,
   type AuthorizeContext,
   type OperationInput,
@@ -210,12 +211,46 @@ describe('yönetici birleştirme istisnası', () => {
           { root: t.dir, projectId: 'p1' },
         ),
       ).toThrow(/Yönetici birleştirme kaydı/);
+    // #134 M3: GitHub doğrulamalı yetki kaydı olmadan ya da farklı HEAD ile kayıt reddedilir.
+    const ok = { ...input(), outcome: 'succeeded' as const, result_summary: 'merged' };
+    expect(() => recordOperation(audit, ok, { root: t.dir, projectId: 'p1' })).toThrow(
+      /match-head-commit/,
+    );
+    const facts = {
+      pr: 7,
+      state: 'OPEN',
+      base: 'main',
+      head: HEAD,
+      required: ['check'],
+      checks: { check: 'success' },
+    };
+    recordMergeAuthorization(audit, { task_id: 'other-task' }, facts, { projectId: 'p1' });
+    expect(() => recordOperation(audit, ok, { root: t.dir, projectId: 'p1' })).toThrow(
+      /match-head-commit/,
+    );
+    recordMergeAuthorization(audit, ok, { ...facts, head: 'f'.repeat(40) }, { projectId: 'p1' });
+    expect(() => recordOperation(audit, ok, { root: t.dir, projectId: 'p1' })).toThrow(
+      /match-head-commit/,
+    );
+    recordMergeAuthorization(audit, ok, facts, { projectId: 'p1' });
+    expect(() =>
+      recordOperation(
+        audit,
+        { ...ok, commit_hash: HEAD.slice(0, 7) },
+        { root: t.dir, projectId: 'p1' },
+      ),
+    ).toThrow(/match-head-commit/);
     recordOperation(
       audit,
       { ...input(), outcome: 'succeeded', result_summary: 'merged', reference: 'https://x/pr/1' },
       { root: t.dir, projectId: 'p1' },
     );
-    const rec = JSON.parse(readFileSync(join(audit, 'operations.jsonl'), 'utf8').trim());
+    const lines = readFileSync(join(audit, 'operations.jsonl'), 'utf8').trim().split(/\r?\n/);
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      kind: 'merge-authorization',
+      github: { head: HEAD },
+    });
+    const rec = JSON.parse(lines[lines.length - 1]!);
     expect(rec).toMatchObject({
       admin_override: true,
       reviewer: 'independent-reviewer',

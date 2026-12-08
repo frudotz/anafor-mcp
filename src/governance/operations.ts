@@ -3,7 +3,7 @@ import { appendChained } from './audit-chain.js';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
 import { auditDirFor } from '../core/audit-path.js';
-import { defaultGh, type GhRunner, verifyMergeState } from './github-verify.js';
+import { defaultGh, type GhRunner, type MergeFacts, verifyMergeState } from './github-verify.js';
 import type {
   FindingSeverity,
   OperationPolicy,
@@ -73,6 +73,8 @@ export interface AuthorizeContext {
    * Varsayılan `gh` CLI'ı; testler sahte okuyucu verir. `false` yalnız eski birim testleri içindir.
    */
   github?: GhRunner | false;
+  /** Doğrulanan GitHub olguları (#134 M3): yetki kaydına yazılır. */
+  onGithubFacts?: (facts: MergeFacts | null) => void;
 }
 
 const GIT_OPS: OperationType[] = [
@@ -281,7 +283,11 @@ export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext):
     r.push(`Çözülmemiş '${sev}' seviyesinde bulgu varken birleştirilemez.`);
 
   r.push(...reviewEvidenceReasons(ctx.root, input));
-  if (ctx.github !== false) r.push(...verifyMergeState(input, ctx.github ?? defaultGh).reasons);
+  if (ctx.github !== false) {
+    const v = verifyMergeState(input, ctx.github ?? defaultGh);
+    ctx.onGithubFacts?.(v.facts);
+    r.push(...v.reasons);
+  }
   return r;
 }
 
@@ -359,6 +365,18 @@ export function recordOperation(
     throw new Error('commit/artifact hash onaltılık olmalı');
   if (input.outcome === 'succeeded' && GIT_OPS.includes(input.operation) && !hash)
     throw new Error('Başarılı git/deploy kaydı commit veya artefakt hash gerektirir');
+  const dir = auditDirFor(auditDir);
+  const file = join(dir, 'operations.jsonl');
+  // #134 M3: yönetici birleştirmesi, yetki verilen tam HEAD'e bağlıdır (`--match-head-commit`).
+  if (
+    input.outcome === 'succeeded' &&
+    input.admin_override &&
+    input.operation === 'merge' &&
+    !authorizedHead(file, input.task_id, hash ?? '')
+  )
+    throw new Error(
+      'Yönetici birleştirme kaydı, aynı görev için GitHub ile doğrulanmış yetkinin tam 40 karakterlik HEAD SHA’sını gerektirir (gh pr merge --match-head-commit <sha>).',
+    );
   const reference = input.reference?.match(/^https:\/\/[^?\s#]+/)?.[0] ?? input.reference ?? null;
   const record = {
     schema_version: 1,
@@ -368,12 +386,58 @@ export function recordOperation(
     commit_or_artifact_hash: hash,
     reference,
   };
-  const dir = auditDirFor(auditDir);
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, 'operations.jsonl');
   appendChained(file, record);
   return {
     timestamp_utc: record.timestamp_utc,
     audit_file: relative(ctx.root, file).replace(/\\/g, '/'),
   };
+}
+
+/**
+ * GitHub ile doğrulanmış yönetici birleştirme yetkisini zincirli denetim kaydına yazar (#134 M3).
+ * Sonraki `operation_record`, birleştirilen commit'in bu kayıttaki tam HEAD olduğunu denetler.
+ */
+export function recordMergeAuthorization(
+  auditDir: string,
+  input: { task_id: string; pr_number?: number | undefined; actor?: string | undefined },
+  facts: MergeFacts,
+  ctx: { projectId: string },
+): void {
+  const dir = auditDirFor(auditDir);
+  mkdirSync(dir, { recursive: true });
+  appendChained(join(dir, 'operations.jsonl'), {
+    schema_version: 1,
+    kind: 'merge-authorization',
+    project_id: ctx.projectId,
+    timestamp_utc: new Date().toISOString(),
+    task_id: input.task_id,
+    actor: input.actor ?? null,
+    github: facts,
+  });
+}
+
+/** Görev için yetki verilmiş (GitHub doğrulamalı) tam HEAD bu mu? */
+function authorizedHead(file: string, taskId: string, hash: string): boolean {
+  if (!/^[a-f0-9]{40}$/.test(hash)) return false;
+  let lines: string[];
+  try {
+    lines = readFileSync(file, 'utf8').split('\n');
+  } catch {
+    return false;
+  }
+  for (const l of lines) {
+    try {
+      const r = JSON.parse(l) as { kind?: string; task_id?: string; github?: { head?: string } };
+      if (
+        r.kind === 'merge-authorization' &&
+        r.task_id === taskId &&
+        r.github?.head?.toLowerCase() === hash
+      )
+        return true;
+    } catch {
+      // boş ya da bozuk satır
+    }
+  }
+  return false;
 }

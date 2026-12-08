@@ -338,6 +338,8 @@ Benchmark ve test çalıştırmaları `ANAFOR_AUDIT_CONTEXT=bench|test` ile dene
      - `reviewed_commit` = `commit_hash`, en az 7 onaltılık karakter (kod değiştiyse inceleme tekrarlanır);
      - `unresolved_max_severity` ≤ politika sınırı (yüksek ve kritik her zaman ret).
      - `pr_number` (#119): Anafor PR durumunu `gh` ile kendisi okur. PR açık olmalı, çatal (fork) PR olmamalı; hedef dal ve HEAD commit'i beyanla aynı olmalı. Zorunlu kontroller koda gömülmez, deponun kural kümelerinden (yoksa dal korumasından) okunur ve her biri HEAD üzerinde `success` olmalı. Tanımlı zorunlu kontrol yoksa ya da GitHub okunamazsa ret (kapalı başarısızlık).
+     - Zorunlu kontrol bir uygulamaya (ör. GitHub Actions) sabitlenmişse yalnız o uygulamanın çalıştırmaları sayılır; sabitlenmemişse o adı taşıyan tüm çalıştırmalar başarılı olmalıdır. Kuyrukta ya da sürmekte olan bir yeniden çalıştırma beklemede sayılır; okunamayan (100'ü aşan) çalıştırma varsa ret.
+     - `commit_hash` tam 40 karakterlik SHA olmalı. Yetki verildiğinde doğrulanan GitHub olguları (PR, HEAD, zorunlu kontroller) zincirli denetim kaydına yazılır. Birleştirme `gh pr merge <n> --admin --match-head-commit <commit_hash>` ile yapılır; `operation_record` aynı görev için yetki verilmiş HEAD dışındaki bir commit'i kabul etmez.
 
      CI, dal koruması, `allowed_merge_branches` ve temiz checkpoint aynen geçerlidir. İşçi süreçleri (`ANAFOR_WORKER=1`) bu istisnayı kullanamaz ve kaydedemez. Bozuk bir istisna bloğu reddedilir.
 

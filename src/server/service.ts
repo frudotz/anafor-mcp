@@ -1,3 +1,4 @@
+import type { MergeFacts } from '../governance/github-verify.js';
 import { defaultAdapters, type AdapterRegistry } from '../adapters/registry.js';
 import { isAllowedAgyModel } from '../adapters/google.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
@@ -45,6 +46,7 @@ import {
 } from '../governance/memory.js';
 import {
   authorizeOperation,
+  recordMergeAuthorization,
   recordOperation,
   type OperationInput,
   type RecordInput,
@@ -1609,6 +1611,7 @@ export class AnaforService {
     const impl = this.store
       .listJobs({ taskId: input.task_id })
       .filter((j) => j.role === 'implementation' && j.endedAt);
+    let facts: MergeFacts | null = null;
     reasons.push(
       ...authorizeOperation(input, {
         root: this.store.paths.root,
@@ -1625,13 +1628,20 @@ export class AnaforService {
               .map((j) => j.worker),
           ),
         ],
+        onGithubFacts: (f) => (facts = f),
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
+    // #134 M3: doğrulanan GitHub olguları denetim zincirine; kayıt bu HEAD'e bağlanır.
+    if (!reasons.length && input.admin_override && facts)
+      recordMergeAuthorization(this.store.paths.auditDir, input, facts, {
+        projectId: this.store.paths.projectId,
+      });
     return {
       authorized: reasons.length === 0,
       operation: input.operation,
       task_id: input.task_id,
       reasons,
+      ...(facts ? { github: facts } : {}),
       note: reasons.length ? s().unauthorizedNote : s().authorizedNote,
     };
   }

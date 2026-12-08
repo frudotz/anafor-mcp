@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { verifyMergeState } from '../../src/governance/github-verify.js';
 import { fakeGh } from './gh-fake.js';
 
-// #119 adım 1–2: beyan yerine GitHub verisi; zorunlu kontroller depodan.
+// #119 adım 1–2: beyan yerine GitHub verisi; zorunlu kontroller depodan, kaynak uygulamasıyla.
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const ACTIONS = 15368;
+const OTHER = 999;
 const input = (o: Record<string, unknown> = {}) => ({
   repository: 'owner/repo',
   base_branch: 'main',
@@ -12,108 +14,130 @@ const input = (o: Record<string, unknown> = {}) => ({
   pr_number: 7,
   ...o,
 });
+type Over = Parameters<typeof fakeGh>[1];
+const why = (over: Over = {}, o: Record<string, unknown> = {}) =>
+  verifyMergeState(input(o), fakeGh(HEAD, over)).reasons.join(' ');
+const run = (
+  id: number,
+  name: string,
+  conclusion: string | null,
+  app = ACTIONS,
+  status = 'completed',
+) => ({
+  id,
+  name,
+  status,
+  conclusion,
+  app: { id: app },
+});
+const pinned = (app: number) => [
+  {
+    type: 'required_status_checks',
+    parameters: {
+      required_status_checks: [
+        { context: 'check', integration_id: app },
+        { context: 'guard', integration_id: app },
+      ],
+    },
+  },
+];
 
 describe('GitHub doğrulaması', () => {
   it('her şey uyuşuyorsa ret yok; olgular kaydedilebilir', () => {
     const r = verifyMergeState(input(), fakeGh(HEAD));
     expect(r.reasons).toEqual([]);
     expect(r.facts).toMatchObject({ pr: 7, head: HEAD, required: ['check', 'guard'] });
-    expect(r.facts!.checks).toEqual({ check: 'success', guard: 'success' });
   });
 
-  it('beyan GitHub ile çelişirse ret', () => {
-    const j = (r: { reasons: string[] }) => r.reasons.join(' ');
-    expect(j(verifyMergeState(input({ pr_number: undefined }), fakeGh(HEAD)))).toMatch(/pr_number/);
-    expect(j(verifyMergeState(input({ commit_hash: 'deadbeef' }), fakeGh(HEAD)))).toMatch(/HEAD/);
-    expect(j(verifyMergeState(input({ base_branch: 'dev' }), fakeGh(HEAD)))).toMatch(/hedef dal/);
+  it('beyan GitHub ile çelişirse ret; commit tam SHA olmalı', () => {
+    expect(why({}, { pr_number: undefined })).toMatch(/pr_number/);
+    expect(why({}, { commit_hash: HEAD.slice(0, 7) })).toMatch(/40 karakter/);
+    expect(why({}, { commit_hash: 'b'.repeat(40) })).toMatch(/PR HEAD/);
+    expect(why({}, { base_branch: 'dev' })).toMatch(/hedef dal/);
+    expect(why({}, { base_branch: 'a/../b' })).toMatch(/biçimi/);
+    expect(why({}, { repository: 'x; rm' })).toMatch(/biçimi/);
+    expect(why({ pr: { state: 'MERGED', baseRefName: 'main', headRefOid: HEAD } })).toMatch(
+      /açık değil/,
+    );
     expect(
-      j(
-        verifyMergeState(
-          input(),
-          fakeGh(HEAD, { pr: { state: 'MERGED', baseRefName: 'main', headRefOid: HEAD } }),
-        ),
-      ),
-    ).toMatch(/açık değil/);
-    expect(
-      j(
-        verifyMergeState(
-          input(),
-          fakeGh(HEAD, {
-            pr: { state: 'OPEN', baseRefName: 'main', headRefOid: HEAD, isCrossRepository: true },
-          }),
-        ),
-      ),
+      why({
+        pr: { state: 'OPEN', baseRefName: 'main', headRefOid: HEAD, isCrossRepository: true },
+      }),
     ).toMatch(/fork/);
-    expect(j(verifyMergeState(input({ repository: 'x; rm' }), fakeGh(HEAD)))).toMatch(/biçimi/);
   });
 
-  it('zorunlu kontroller: eksik, başarısız, sürüyor; en son çalıştırma esas', () => {
-    const runs = (guard: Record<string, unknown>[]) => [
-      {
-        name: 'check',
-        status: 'completed',
-        conclusion: 'success',
-        started_at: '2026-12-08T10:00:00Z',
-      },
-      ...guard,
+  it('H1: sabitlenmiş uygulama: başka uygulamanın aynı adlı başarılı işi sayılmaz', () => {
+    const runs = [
+      run(1, 'check', 'success'),
+      run(2, 'guard', 'failure'),
+      run(3, 'guard', 'success', OTHER),
     ];
-    const j = (over: Parameters<typeof fakeGh>[1]) =>
-      verifyMergeState(input(), fakeGh(HEAD, over)).reasons.join(' ');
-    expect(j({ checkRuns: runs([]) })).toMatch(/guard=yok/);
+    expect(why({ rules: pinned(ACTIONS), checkRuns: runs })).toMatch(/guard@app15368=failure/);
+    // Aynı uygulamada yeniden çalıştırma başarılıysa (daha büyük id) geçer.
+    expect(why({ rules: pinned(ACTIONS), checkRuns: [...runs, run(4, 'guard', 'success')] })).toBe(
+      '',
+    );
     expect(
-      j({
-        checkRuns: runs([
-          {
-            name: 'guard',
-            status: 'completed',
-            conclusion: 'failure',
-            started_at: '2026-12-08T10:00:00Z',
-          },
-        ]),
+      why({
+        rules: pinned(ACTIONS),
+        checkRuns: [run(1, 'check', 'success'), run(3, 'guard', 'success', OTHER)],
       }),
-    ).toMatch(/guard=failure.*ci_passed/);
+    ).toMatch(/guard@app15368=missing/);
+  });
+
+  it('H1: sabitlenmemiş: aynı adlı tüm çalıştırmalar başarılı olmalı; durum yalnız check-run yoksa', () => {
     expect(
-      j({
-        checkRuns: runs([
-          {
-            name: 'guard',
-            status: 'in_progress',
-            conclusion: null,
-            started_at: '2026-12-08T10:00:00Z',
-          },
-        ]),
+      why({
+        checkRuns: [
+          run(1, 'check', 'success'),
+          run(2, 'guard', 'failure'),
+          run(3, 'guard', 'success', OTHER),
+        ],
       }),
-    ).toMatch(/guard=in_progress/);
-    // Eski başarısız, yeni başarılı: geçer.
+    ).toMatch(/guard=failure/);
     expect(
-      j({
-        checkRuns: runs([
-          {
-            name: 'guard',
-            status: 'completed',
-            conclusion: 'failure',
-            started_at: '2026-12-08T09:00:00Z',
-          },
-          {
-            name: 'guard',
-            status: 'completed',
-            conclusion: 'success',
-            started_at: '2026-12-08T10:00:00Z',
-          },
-        ]),
+      why({
+        checkRuns: [run(1, 'check', 'success')],
+        statuses: [{ context: 'guard', state: 'success' }],
       }),
     ).toBe('');
-    // Eski durum API'si de sayılır.
-    expect(j({ checkRuns: runs([]), statuses: [{ context: 'guard', state: 'success' }] })).toBe('');
+    expect(
+      why({
+        checkRuns: [run(1, 'check', 'success'), run(2, 'guard', 'failure')],
+        statuses: [{ context: 'guard', state: 'success' }],
+      }),
+    ).toMatch(/guard=failure/);
+    expect(why({ checkRuns: [run(1, 'check', 'success')] })).toMatch(/guard=missing/);
   });
 
-  it('kural kümesi yoksa dal koruması; hiçbiri yoksa ret; okunamazsa kapalı başarısızlık', () => {
-    const j = (over: Parameters<typeof fakeGh>[1]) =>
-      verifyMergeState(input(), fakeGh(HEAD, over)).reasons.join(' ');
-    expect(j({ rules: [], protection: { contexts: ['check', 'guard'] } })).toBe('');
-    expect(j({ rules: [], protection: null })).toMatch(/zorunlu kontrol tanımlı değil/);
-    expect(j({ pr: null })).toMatch(/okunamadı/);
-    expect(j({ rules: null })).toMatch(/okunamadı/);
-    expect(j({ checkRuns: null })).toMatch(/okunamadı/);
+  it('M1: kuyruktaki yeniden çalıştırma beklemede sayılır', () => {
+    expect(
+      why({
+        rules: pinned(ACTIONS),
+        checkRuns: [
+          run(1, 'check', 'success'),
+          run(2, 'guard', 'success'),
+          run(3, 'guard', null, ACTIONS, 'queued'),
+        ],
+      }),
+    ).toMatch(/guard@app15368=queued/);
+  });
+
+  it('M2: okunamayan çalıştırmalar varsa ret', () => {
+    expect(why({ totalCount: 150 })).toMatch(/150 çalıştırma/);
+  });
+
+  it('dal koruması yedeği (uygulama dahil); tanımsız ya da okunamazsa ret', () => {
+    expect(why({ rules: [], protection: { contexts: ['check', 'guard'] } })).toBe('');
+    expect(
+      why({
+        rules: [],
+        protection: { contexts: ['check', 'guard'], checks: [{ context: 'guard', app_id: OTHER }] },
+      }),
+    ).toMatch(/guard@app999=missing/);
+    expect(why({ rules: [], protection: null })).toMatch(/zorunlu kontrol tanımlı değil/);
+    expect(why({ pr: null })).toMatch(/okunamadı/);
+    expect(why({ rules: null })).toMatch(/okunamadı/);
+    expect(why({ checkRuns: null })).toMatch(/okunamadı/);
   });
 });
