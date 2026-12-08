@@ -232,6 +232,8 @@ Authorization and settings files (`.anafor/policy.json`, `.anafor/config.json`, 
 | Authorization gate and pre-job check | While the files differ from the baseline (`.anafor/protected-baseline.json`), `operation_authorize` makes no decision and no job starts. Grants whose hash is not in the baseline are ignored. A corrupt baseline is not trusted again. | All |
 | Post-job check | Restores changes made during the job, fails the job and logs `protected_state_tampered` to `.anafor/audit/security.jsonl`. Anafor's legitimate writers update the baseline only for the path they wrote. | All |
 
+If the baseline is **deleted**, it is recreated as on first use (only a corrupt baseline is refused); this is part of the same limit. `security.require_os_sandbox` covers only write roles (implementation, test); review and analysis jobs can go to any worker. If a task merge changes `anafor.config.json`, later jobs do not start until you accept it: review the difference and do not blindly accept settings a worker wrote.
+
 **Limit:** a worker without an OS sandbox (cirak on native Windows) runs with the user's own rights and can rewrite the baseline file too. Against such a worker the integrity layers only catch accidental or naive changes; they are not a security boundary. If the authorization files must be protected, use `security.require_os_sandbox: true`.
 
 If you edited these files yourself, run `anafor protect status` in your own terminal to see the difference and `anafor protect accept --yes` to accept it. Confirm the difference is your own change first. Agents do not run this command; the worker guard blocks it. `anafor doctor` warns about a difference and about a project inside the system temp directory (the Codex sandbox treats it as writable).

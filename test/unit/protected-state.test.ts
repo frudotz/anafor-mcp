@@ -131,6 +131,15 @@ describe('korunan durum', () => {
     expect(g.grant_id).toBeTruthy();
   });
 
+  it('temel kayıt yokken yol kapsamlı kabul tam anlık görüntü alır (ör. init)', async () => {
+    const { ensurePolicy } = await import('../../src/governance/policy.js');
+    const { rmSync } = await import('node:fs');
+    rmSync(policy());
+    ensurePolicy(join(root, '.anafor'), 'p');
+    ensureBaseline(root);
+    expect(verifyProtected(root).ok).toBe(true);
+  });
+
   it('kullanıcı kabulü dışında temel kayıt yolu kapsamlı güncellenir', () => {
     ensureBaseline(root);
     writeFileSync(join(root, 'anafor.config.json'), '{"x":1}\n');

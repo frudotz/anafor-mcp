@@ -129,8 +129,11 @@ export function acceptBaseline(
 ): ProtectedSnapshot {
   const cur = snapshot(root);
   let files: ProtectedSnapshot = cur;
-  if (paths) {
-    files = { ...(loadBaseline(root) ?? {}) };
+  // Temel kayıt hiç yoksa (ilk kullanım) yol kapsamlı çağrı da tam anlık görüntü alır; aksi halde
+  // kısmi bir kayıt ilk kullanım görüntüsünün yerini tutar ve kullanıcıya haksız fark gösterilir.
+  const prior = baselineState(root);
+  if (paths && prior !== 'missing') {
+    files = { ...(prior === 'corrupt' ? {} : prior) };
     for (const p of paths.map((x) => x.split('\\').join('/'))) {
       if (cur[p]) files[p] = cur[p];
       else delete files[p];
@@ -146,8 +149,8 @@ export function acceptBaseline(
     {
       event: 'protected_baseline_accepted',
       reason,
-      scope: paths ? 'paths' : 'all',
-      files: paths ?? Object.keys(files),
+      scope: paths && prior !== 'missing' ? 'paths' : 'all',
+      files: paths && prior !== 'missing' ? paths : Object.keys(files),
     },
     env,
   );
@@ -198,6 +201,8 @@ export function restoreProtected(root: string, base: ProtectedSnapshot): string[
   const diff = diffProtected(base, snapshot(root));
   const touched: string[] = [];
   for (const rel of [...diff.changed, ...diff.removed]) {
+    // Sembolik bağ kaydı içerik taşımaz: geri yüklenemez, iş başarısız sayılır (fail-closed).
+    if (base[rel]!.sha256 === 'symlink') throw new Error(`cannot restore symbolic link: ${rel}`);
     const abs = join(root, rel);
     const parent = dirname(abs);
     const pst = lstatSync(parent, { throwIfNoEntry: false });
