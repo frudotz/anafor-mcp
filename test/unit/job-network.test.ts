@@ -116,6 +116,14 @@ describe('iş emri ve kayıt', () => {
     expect(a.ev).toBe('requested-not-applied');
     const b = await run('netw', 'shared');
     expect(b.ev).toBe('enabled');
+    // Düzeltme işi isteği devralır ve kendi kaydını alır.
+    const fix = await svc.jobRequestChanges(b.d.job_id, [
+      { severity: 'low', title: 'x', file: null, line: null, evidence: 'y' },
+    ]);
+    const fixId = (fix as { job_id: string }).job_id;
+    await svc.jobWait([fixId], 30);
+    expect(store.mustGetJob(fixId).inputs.network).toBe(true);
+    expect(store.listEvents(fixId).find((e) => e.type === 'network')?.summary).toBe('enabled');
     const c = await run('netw', 'readonly', 'analysis');
     expect(c.ev).toBe('requested-not-applied');
     expect(c.d.warnings.join(' ')).toMatch(/network|ağ/i);
