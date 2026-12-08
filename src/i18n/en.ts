@@ -13,7 +13,7 @@ usage:
   anafor attribution <enable|disable|status> manage PR attribution
   anafor doctor [dir] [--json]
                           environment, project and worker checks (--json: for AI agents)
-  anafor permissions [--days N] [--json]
+  anafor permissions [--workers] [--days N] [--json]
                           show permission denials and narrow allow suggestions
   anafor update [--check] download the latest release, verify SHA-256, install, refresh plugin
   anafor mcp [dir]        start the MCP server on stdio
@@ -174,6 +174,12 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
       `Claude limit ${percent}%. Before starting large or lengthy work, briefly warn the user about the remaining limit and ask for confirmation; if the user agrees, continue normally. No warning is needed for small tasks.`,
   },
   permissions: {
+    badDays: '--days must be a non-negative number (0 = all history).',
+    workersNone: 'No recorded jobs.',
+    workersHeader:
+      'Interruptions and provider rejection classes per worker (#110, observe; classes may overlap):',
+    workerRow: (w: string, n: number, ok: number, cut: number, rate: number | null, cls: string) =>
+      `  ${w.padEnd(12)} ${String(n).padStart(4)} jobs · ${ok} completed · ${cut} interrupted · M3 ${rate ?? '-'}%${cls ? ` · ${cls}` : ''}`,
     total: (n: number) => `Recent denials: ${n}`,
     sessions: 'Denials per session:',
     days: 'Denials per day:',

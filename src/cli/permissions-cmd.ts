@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { m } from '../i18n/index.js';
+import type { WorkerAuthzReport } from '../governance/authz-observe.js';
 
 interface Denial {
   time?: string;
@@ -104,4 +105,18 @@ export function formatPermissionReport(report: PermissionReport): string[] {
       ? report.suggestions.map((x) => `  ${x}`)
       : [`  ${t.noSuggestions}`]),
   ];
+}
+
+/** `anafor permissions --workers` çıktısı (#110 A0). */
+export function formatWorkerAuthz(rows: WorkerAuthzReport[]): string[] {
+  if (!rows.length) return [m().permissions.workersNone];
+  const out = [m().permissions.workersHeader];
+  for (const r of rows) {
+    const cls = Object.entries(r.classes)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k} ${v}`)
+      .join(' · ');
+    out.push(m().permissions.workerRow(r.worker, r.jobs, r.completed, r.interrupted, r.m3, cls));
+  }
+  return out;
 }

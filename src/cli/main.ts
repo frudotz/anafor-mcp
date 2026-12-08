@@ -28,7 +28,12 @@ import { runDoctor } from './doctor-cmd.js';
 import { runLoopCommand } from './loop-cmd.js';
 import { recoverEnabled, recoverTrigger } from '../loop/recover.js';
 import { healthSignals, loopStatusText, statusLine, statuslineWorkers } from './health.js';
-import { collectPermissionReport, formatPermissionReport } from './permissions-cmd.js';
+import { collectWorkerAuthz } from '../governance/authz-observe.js';
+import {
+  collectPermissionReport,
+  formatPermissionReport,
+  formatWorkerAuthz,
+} from './permissions-cmd.js';
 import {
   availableUpdate,
   readUpdateCache,
@@ -250,6 +255,24 @@ switch (cmd) {
     break;
   }
   case 'permissions': {
+    if (rest.includes('--workers')) {
+      // #110 A0: işçi retleri (sağlayıcı reddi sınıfları), davranış değişmez.
+      const store = new Store(projectRoot());
+      try {
+        const days = Number(flag('days') ?? 0);
+        if (!Number.isFinite(days) || days < 0) {
+          console.error(m().permissions.badDays);
+          process.exitCode = 2;
+          break;
+        }
+        const rows = collectWorkerAuthz(store, days);
+        if (rest.includes('--json')) console.log(JSON.stringify(rows, null, 2));
+        else formatWorkerAuthz(rows).forEach((line) => console.log(line));
+      } finally {
+        store.close();
+      }
+      break;
+    }
     const report = collectPermissionReport(projectRoot(), Number(flag('days') ?? 7));
     if (rest.includes('--json')) console.log(JSON.stringify(report, null, 2));
     else formatPermissionReport(report).forEach((line) => console.log(line));

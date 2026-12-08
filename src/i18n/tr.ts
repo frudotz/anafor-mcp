@@ -11,7 +11,7 @@ kullanım:
   anafor attribution <enable|disable|status> PR atfını yönetir
   anafor doctor [dizin] [--json]
                           ortam, proje ve işçi kontrolü (--json: yapay zekâ ajanları için)
-  anafor permissions [--days N] [--json]
+  anafor permissions [--workers] [--days N] [--json]
                           izin retlerini ve dar allow önerilerini gösterir
   anafor update [--check] son sürümü indirir, SHA256 doğrular, kurar ve plugin'i yeniler
   anafor mcp [dizin]      MCP sunucusunu stdio üzerinde başlatır
@@ -172,6 +172,12 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
       `Claude limiti %${percent}. Büyük veya uzun bir işe başlamadan önce kullanıcıyı kalan limit konusunda kısaca uyar ve onayını iste; kullanıcı onaylarsa normal şekilde devam et. Küçük işler için uyarıya gerek yok.`,
   },
   permissions: {
+    badDays: '--days negatif olmayan bir sayı olmalı (0 = tüm geçmiş).',
+    workersNone: 'Kayıtlı iş yok.',
+    workersHeader:
+      'İşçi başına kesinti ve sağlayıcı reddi sınıfları (#110, gözlem; sınıflar çakışabilir):',
+    workerRow: (w: string, n: number, ok: number, cut: number, rate: number | null, cls: string) =>
+      `  ${w.padEnd(12)} ${String(n).padStart(4)} iş · ${ok} tamam · ${cut} kesinti · M3 ${rate ?? '-'}%${cls ? ` · ${cls}` : ''}`,
     total: (n: number) => `Son dönemde ret: ${n}`,
     sessions: 'Oturum başına ret:',
     days: 'Gün başına ret:',
