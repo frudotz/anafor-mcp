@@ -575,7 +575,7 @@ ${r.stderr ?? ''}`,
   if (verifyWrites.length)
     resultWarnings = [
       ...resultWarnings,
-      `verify_commands: çalışma alanında değişen dosyalar: ${verifyWrites.slice(0, 20).join(', ')}`,
+      m().service.verifyWrites(verifyWrites.slice(0, 20).join(', ')),
     ];
   if (config.auto_check && job.role === 'implementation' && job.workspaceMode === 'worktree') {
     const command = config.test_command ?? detectTestCommand(job.workdir);
