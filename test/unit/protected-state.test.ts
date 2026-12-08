@@ -48,7 +48,7 @@ describe('korunan durum', () => {
     expect(sec).toContain('protected_baseline_accepted');
   });
 
-  const pre = () => ({ base: ensureBaseline(root), snap: snapshot(root) });
+  const pre = () => ({ base: ensureBaseline(root)!, snap: snapshot(root) });
 
   it('iş sırasında işçinin değişikliği geri yüklenir; eklenen dosya silinir', async () => {
     const p = pre();
@@ -110,6 +110,52 @@ describe('korunan durum', () => {
     );
     expect(activeGrants(root)).toEqual([]);
     expect(loadBaseline(root)).not.toBeNull();
+  });
+
+  it('meşru yazım yalnız kendi yolunu kabul eder: işçi değişikliği aklanmaz', async () => {
+    const p = pre();
+    writeFileSync(policy(), '{"allowed_merge_branches":["*"]}\n');
+    createGrant(root, { reason: 'pürüz', paths: ['src/**'], ttlMin: 5 });
+    expect(verifyProtected(root).diff.changed).toEqual(['.anafor/policy.json']);
+    expect(await checkProtectedAfterJob(root, p, 1)).toMatch(/policy\.json/);
+    expect(readFileSync(policy(), 'utf8')).toBe('{"allowed_push_branches":[]}\n');
+  });
+
+  it('bozuk temel kayıt yeniden güvenilmez; grant kabul edilmez', () => {
+    ensureBaseline(root);
+    const g = createGrant(root, { reason: 'gerçek', paths: ['a/**'], ttlMin: 5 });
+    writeFileSync(join(root, '.anafor', 'protected-baseline.json'), '{bozuk');
+    expect(ensureBaseline(root)).toBeNull();
+    expect(verifyProtected(root).ok).toBe(false);
+    expect(activeGrants(root)).toEqual([]);
+    expect(g.grant_id).toBeTruthy();
+  });
+
+  it('kullanıcı kabulü dışında temel kayıt yolu kapsamlı güncellenir', () => {
+    ensureBaseline(root);
+    writeFileSync(join(root, 'anafor.config.json'), '{"x":1}\n');
+    acceptBaseline(root, 'roles set', ['anafor.config.json']);
+    expect(verifyProtected(root).ok).toBe(true);
+    writeFileSync(policy(), '{}\n');
+    acceptBaseline(root, 'grant', ['.anafor/grants/G-x.json']);
+    expect(verifyProtected(root).diff.changed).toEqual(['.anafor/policy.json']);
+  });
+
+  it('sembolik bağ içerik aynı olsa da fark sayılır ve geri yükleme bağı izlemez', async () => {
+    const p = pre();
+    const outside = join(root, 'outside.json');
+    writeFileSync(outside, readFileSync(policy()));
+    const { rmSync, symlinkSync } = await import('node:fs');
+    rmSync(policy());
+    try {
+      symlinkSync(outside, policy());
+    } catch {
+      return; // sembolik bağ izni yok (Windows): atla
+    }
+    expect(await checkProtectedAfterJob(root, p, 1)).toMatch(/policy\.json/);
+    expect(readFileSync(outside, 'utf8')).toBe('{"allowed_push_branches":[]}\n');
+    const { lstatSync } = await import('node:fs');
+    expect(lstatSync(policy()).isSymbolicLink()).toBe(false);
   });
 
   it('işçi koruması temel kayıt dosyasına ve `anafor protect` komutuna izin vermez', () => {
@@ -177,7 +223,9 @@ describe('cirak OS sandbox derlemesi', () => {
   it('macOS ve Linux: varsayılan açık, sandbox dışına yeniden deneme kapalı', () => {
     for (const p of ['darwin', 'linux'] as const) {
       expect(settings(make(p)).sandbox).toEqual({ enabled: true, allowUnsandboxedCommands: false });
-      expect(make(p).capabilities().sandbox).toBe('native');
+      // auto: sandbox kurulamazsa Claude Code sandbox'sız sürebilir; garanti bildirilmez.
+      expect(make(p).capabilities().sandbox).toBe('none');
+      expect(make(p, 'required').capabilities().sandbox).toBe('native');
     }
   });
 

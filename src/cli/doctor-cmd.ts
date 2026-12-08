@@ -15,17 +15,17 @@ import { c, mark, p, rows, withSpinner } from './ui.js';
 import { availableUpdate, readUpdateCache, UPDATE_COMMAND } from './update.js';
 import { collectPermissionReport } from './permissions-cmd.js';
 
-/**
- * `anafor doctor` (F28 arayüz, F25 makine okunur çıktı). Her kontrolün kararlı bir kodu ve
- * varsa düzeltme komutu vardır; yapay zekâ ajanları `anafor doctor --json` ile okur
- * (docs/agent-install.md karar ağacı bu kodları kullanır).
- */
 /** Proje sistem geçici dizini altında mı? (Codex sandbox'ı orayı varsayılan yazılabilir sayar.) */
 export function insideTemp(dir: string, temp = tmpdir()): boolean {
   const r = relative(resolve(temp), resolve(dir));
   return r === '' || (!r.startsWith('..') && !isAbsolute(r));
 }
 
+/**
+ * `anafor doctor` (F28 arayüz, F25 makine okunur çıktı). Her kontrolün kararlı bir kodu ve
+ * varsa düzeltme komutu vardır; yapay zekâ ajanları `anafor doctor --json` ile okur
+ * (docs/agent-install.md karar ağacı bu kodları kullanır).
+ */
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'off';
 export interface Check {
   code: string;

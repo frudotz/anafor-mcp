@@ -221,8 +221,23 @@ switch (cmd) {
     // Korunan durum (#110): yalnız kullanıcının kendi terminalinde (işçi koruması bu komutu engeller).
     const pr = projectRoot();
     if (rest[0] === 'accept') {
+      // Kabulden önce fark gösterilir; `--yes` olmadan kabul edilmez.
+      const v = verifyProtected(pr);
+      if (v.ok) {
+        console.log(m().cli.protectOk);
+        break;
+      }
+      console.log(m().cli.protectDiff(v.baseline ? describeDiff(v.diff) : null));
+      if (!rest.includes('--yes')) {
+        console.log(m().cli.protectConfirm);
+        process.exitCode = 1;
+        break;
+      }
       const files = acceptBaseline(pr, 'user accept (anafor protect accept)');
       console.log(m().cli.protectAccepted(Object.keys(files).length));
+    } else if (rest[0] && rest[0] !== 'status') {
+      console.error(m().cli.protectUsage);
+      process.exitCode = 2;
     } else {
       const v = verifyProtected(pr);
       if (rest.includes('--json')) console.log(JSON.stringify(v, null, 2));
@@ -441,6 +456,7 @@ switch (cmd) {
         : {};
       cfg.routing = { ...((cfg.routing as object | undefined) ?? {}), [role]: workers };
       writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+      acceptBaseline(r, 'roles set', ['anafor.config.json']);
       console.log(`${role} → ${workers.join(' → ')} (anafor.config.json)`);
       break;
     }

@@ -22,7 +22,9 @@ export { workerGuardRelevant } from './worker-guard-filter.js';
 const ANAFOR_STATE_PATH =
   /\.anafor[\\/]+(?:policy\.json|grants\b|permissions\b|config\.json|brain\.json|state\.db|audit\b|protected-baseline\.json)/i;
 /** Yetki veren Anafor komutları: yalnız kullanıcının kendi terminalinde çalışır. */
-const ANAFOR_GRANT_CMD = /\banafor(?:\.cmd|\.exe)?\s+(?:grant|protect|permissions\s+grant)\b/i;
+// Yetki ve ayar dosyalarını Anafor üzerinden değiştiren komutlar (#110): işçi çalıştıramaz.
+const ANAFOR_GRANT_CMD =
+  /(?:\banafor(?:\.cmd|\.exe)?|\bmain\.js)\s+(?:grant|protect|permissions\s+grant|roles\s+set|capacity|migrate|setup|init)\b/i;
 
 const inside = (base: string, abs: string): boolean => {
   const r = relative(base, abs);

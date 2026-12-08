@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acceptBaseline } from '../governance/protected-state.js';
 import { anaforHome } from '../limits/limits.js';
@@ -55,7 +55,7 @@ export function enableAntigravity(root?: string): boolean {
     accept_terms_risk: true,
   };
   writeFileSync(file, JSON.stringify(config, null, 2) + '\n');
-  acceptBaseline(root, 'antigravity enabled');
+  acceptBaseline(root, 'antigravity enabled', [relative(root, file)]);
   return true;
 }
 

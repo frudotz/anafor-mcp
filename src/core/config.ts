@@ -51,6 +51,11 @@ export interface AnaforConfig {
   capacity: CapacityConfig;
   /** Harici skill/MCP kapısı (SkillSpector). */
   extensions: ExtensionsConfig;
+  /**
+   * Güvenlik (#110). `require_os_sandbox`: yazma işleri (implementation, test) yalnız OS sandbox'ı
+   * etkin işçilere verilir. Yerel ya da proje ayarından herhangi biri `true` derse açıktır.
+   */
+  security: { require_os_sandbox: boolean };
   /** Yük dengeleyici: rol zincirini abonelik kapasitesine göre yeniden sıralar. */
   balancer: BalancerConfig;
   /** Rol başına akıl yürütme düzeyi profili (saver | balanced | quality | off). */
@@ -127,6 +132,7 @@ export const DEFAULT_CONFIG: AnaforConfig = {
   subscriptions: [],
   capacity: DEFAULT_CAPACITY,
   extensions: DEFAULT_EXTENSIONS,
+  security: { require_os_sandbox: false },
   balancer: DEFAULT_BALANCER,
   token_profile: 'balanced',
   limits: { brain: { warn_at: 75, pause_at: 90, pause_at_weekly: 95 } },
@@ -203,6 +209,11 @@ export function loadConfig(root: string): AnaforConfig {
     workers,
     capacity: { ...DEFAULT_CAPACITY, ...local.capacity, ...project.capacity },
     extensions: { ...DEFAULT_EXTENSIONS, ...local.extensions, ...project.extensions },
+    security: {
+      require_os_sandbox:
+        local.security?.require_os_sandbox === true ||
+        project.security?.require_os_sandbox === true,
+    },
     balancer: { ...DEFAULT_BALANCER, ...local.balancer, ...project.balancer },
     limits: {
       brain: { ...DEFAULT_CONFIG.limits.brain, ...local.limits?.brain, ...project.limits?.brain },

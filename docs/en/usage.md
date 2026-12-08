@@ -222,16 +222,19 @@ To deliberately inherit the personal CLI configuration, set `"user_config": "inh
 
 ### Protected state (authorization files)
 
-Authorization and settings files (`.anafor/policy.json`, `.anafor/config.json`, `anafor.config.json`, `.anafor/grants/*.json`) are protected against workers in layers. The primary boundary is OS-level isolation. File integrity checking alone is not treated as sufficient; it is the second line of defense.
+Authorization and settings files (`.anafor/policy.json`, `.anafor/config.json`, `anafor.config.json`, `.anafor/grants/*.json`) are protected against workers. **The primary boundary is OS-level isolation.** File integrity checking alone is not treated as sufficient.
 
-| Layer | What it does | Platform |
+| Layer | What it does | Scope |
 | --- | --- | --- |
-| OS sandbox | Codex `workspace-write`: the worker writes only to its own worktree. cirak: `workers.cirak.os_sandbox` (`auto` default, `required`, `off`) turns on the Claude Code sandbox with unsandboxed retries off. | Codex: Windows, macOS, Linux. cirak: macOS, Linux, WSL2 (not on native Windows; `required` refuses to start the worker there). |
-| Worker guard | Blocks direct tool writes to `.anafor/` files and the `anafor grant`/`anafor protect` commands. | All |
-| Authorization gate | `operation_authorize` refuses to decide while the files differ from the baseline (`.anafor/protected-baseline.json`). Grant files whose hash is not in the baseline are ignored. | All |
-| Post-job check | Restores changes made outside Anafor during a job, fails the job and logs `protected_state_tampered` to `.anafor/audit/security.jsonl`. | All |
+| OS sandbox | Codex `workspace-write`: the worker writes only to its own worktree. cirak: `workers.cirak.os_sandbox` turns on the Claude Code sandbox (`auto` default; `required` refuses to open the session if the sandbox cannot start). The sandbox covers Bash/PowerShell commands; the worker guard limits the Edit/Write tools. | Codex: Windows, macOS, Linux. cirak: macOS, Linux, WSL2; not on native Windows. |
+| Sandbox requirement | `security.require_os_sandbox: true`: write jobs (implementation, test) go only to workers with a guaranteed OS sandbox (Codex; cirak only with `os_sandbox: "required"`). | All |
+| Worker guard | Blocks tool writes to `.anafor/` files and the `anafor` commands that change authorization (`grant`, `protect`, `roles set`, `capacity`, `migrate`, `setup`, `init`). | All |
+| Authorization gate and pre-job check | While the files differ from the baseline (`.anafor/protected-baseline.json`), `operation_authorize` makes no decision and no job starts. Grants whose hash is not in the baseline are ignored. A corrupt baseline is not trusted again. | All |
+| Post-job check | Restores changes made during the job, fails the job and logs `protected_state_tampered` to `.anafor/audit/security.jsonl`. Anafor's legitimate writers update the baseline only for the path they wrote. | All |
 
-If you edited these files yourself, run `anafor protect status` in your own terminal to see the difference and `anafor protect accept` to accept it. Agents do not run this command; the worker guard blocks it. `anafor doctor` warns about a difference and about a project inside the system temp directory (the Codex sandbox treats it as writable).
+**Limit:** a worker without an OS sandbox (cirak on native Windows) runs with the user's own rights and can rewrite the baseline file too. Against such a worker the integrity layers only catch accidental or naive changes; they are not a security boundary. If the authorization files must be protected, use `security.require_os_sandbox: true`.
+
+If you edited these files yourself, run `anafor protect status` in your own terminal to see the difference and `anafor protect accept --yes` to accept it. Confirm the difference is your own change first. Agents do not run this command; the worker guard blocks it. `anafor doctor` warns about a difference and about a project inside the system temp directory (the Codex sandbox treats it as writable).
 
 Benchmark and test runs set `ANAFOR_AUDIT_CONTEXT=bench|test` so their audit records go to `.anafor/audit/<context>/` and stay out of the real audit log.
 

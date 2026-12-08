@@ -115,8 +115,22 @@ export async function runJob(
   const adapter = adapters.get(job.worker);
   if (!adapter) return fail(`Bilinmeyen işçi: ${job.worker}`);
 
+  // Korunan durum (#110): işten ÖNCE de denetlenir. Temel kayıtla uyuşmayan (ör. önceki bir işten
+  // sonra arka planda değiştirilmiş) yetki ve ayar dosyalarıyla iş başlatılmaz.
+  const protectedBase = ensureBaseline(store.paths.root);
+  if (!protectedBase) return fail(m().service.protectedNoBaseline);
+  const preDiff = diffProtected(protectedBase, snapshot(store.paths.root));
+  if (!diffEmpty(preDiff)) return fail(m().service.protectedMismatch(describeDiff(preDiff)));
+
   // Yeni worktree'de bağımlılık kurulumu (config: worktree_setup).
   const config = loadConfig(store.paths.root);
+  // OS sandbox zorunluluğu (#110): yazma işleri sandbox'sız işçiye verilmez.
+  if (
+    config.security.require_os_sandbox &&
+    (job.role === 'implementation' || job.role === 'test') &&
+    adapter.capabilities().sandbox !== 'native'
+  )
+    return fail(m().service.osSandboxRequired(job.worker));
   const setup = config.worktree_setup;
   const failoverContinuation =
     job.parentJobId !== null && store.getJob(job.parentJobId)?.state === 'failed_over';
@@ -266,10 +280,7 @@ ${r.stderr ?? ''}`,
   const startedMs = Date.now();
 
   // Korunan durum (#110): işten önceki durum ve temel kayıt.
-  const protectedPre = {
-    base: ensureBaseline(store.paths.root),
-    snap: snapshot(store.paths.root),
-  };
+  const protectedPre = { base: protectedBase, snap: snapshot(store.paths.root) };
 
   let handle: RunHandle;
   try {
@@ -293,6 +304,7 @@ ${r.stderr ?? ''}`,
   let lastError: string | null = null;
   let lastErrorFatal = false;
   let rateResetAt: number | null = null;
+  let streamError: unknown = null;
   try {
     for await (const ev of handle.events) {
       appendFileSync(eventsFile, JSON.stringify({ ts: nowIso(), ...ev }) + '\n');
@@ -327,15 +339,24 @@ ${r.stderr ?? ''}`,
         store.patchJob(job.id, { usage });
       }
     }
+  } catch (e) {
+    // Olay akışı hatası korunan durum denetimini atlatmaz; denetimden sonra yeniden fırlatılır.
+    streamError = e;
   } finally {
     clearTimeout(timer);
   }
-  const outcome = await handle.done;
-  learnCost();
+  const outcome = streamError ? await handle.done.catch(() => null) : await handle.done;
+  if (!streamError) learnCost();
 
   // Korunan durum (#110): iş bittikten sonra yetki ve ayar dosyaları temel kayıtla karşılaştırılır.
   // Fark varsa (yönetici o sırada meşru bir yazım yapmadıysa) geri yüklenir ve iş başarısız sayılır.
-  const tampered = await checkProtectedAfterJob(store.paths.root, protectedPre);
+  let tampered: string | null;
+  try {
+    tampered = await checkProtectedAfterJob(store.paths.root, protectedPre);
+  } catch (e) {
+    // Denetim ya da geri yükleme başarısızsa iş başarısız sayılır (fail-closed).
+    tampered = `restore failed: ${(e as Error).message}`;
+  }
   if (tampered) {
     store.appendEvent(job.id, 'error', `protected_state_tampered: ${tampered}`);
     securityAudit(store.paths.root, {
@@ -347,6 +368,7 @@ ${r.stderr ?? ''}`,
     });
     return fail(m().service.protectedTampered(tampered));
   }
+  if (streamError || !outcome) throw streamError;
 
   if (outcome.sessionRef) {
     store.patchJob(job.id, { sessionRef: outcome.sessionRef });

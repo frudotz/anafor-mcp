@@ -199,13 +199,16 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
   },
 
   cli: {
+    protectConfirm:
+      'Bu değişikliği siz yaptıysanız `anafor protect accept --yes` ile kabul edin. Yapmadıysanız kabul etmeyin; bir işçi değiştirmiş olabilir.',
+    protectUsage: 'kullanım: anafor protect [status|accept --yes] [--json]',
     protectAccepted: (n: number) =>
       `Korunan durum temel kaydı güncellendi (${n} dosya). Yetki kararları bu duruma göre verilir.`,
     protectOk: 'Korunan durum temel kayıtla uyumlu.',
     protectDiff: (d: string | null) =>
       d === null
-        ? 'Korunan durum için temel kayıt yok. Kontrol edip `anafor protect accept` çalıştırın.'
-        : `Korunan durum temel kayıttan farklı: ${d}. Değişikliği siz yaptıysanız \`anafor protect accept\`.`,
+        ? 'Korunan durum için temel kayıt yok. Kontrol edip `anafor protect accept --yes` çalıştırın.'
+        : `Korunan durum temel kayıttan farklı: ${d}. Değişikliği siz yaptıysanız \`anafor protect accept --yes\`.`,
     loopUsage:
       'loop start "<hedef>" | --backlog <dosya> [--profile saver|balanced|quality] [--model M] [--auto-resume] [--max-cycles N] [--until ISO] [--detach] | status | pause | resume | stop (mevcut tur bitince durur)',
     watchdogUsage: 'Kullanım: anafor loop watchdog install|uninstall|status',
@@ -668,9 +671,11 @@ PR açarken açıklamanın sonuna şu atıf satırını ekle: ${'<img src="https
     protectedTampered: (d: string) =>
       `İşçi Anafor'un korunan yetki veya ayar dosyalarını değiştirdi; dosyalar geri yüklendi ve iş başarısız sayıldı (${d}).`,
     protectedMismatch: (d: string) =>
-      `Korunan yetki veya ayar dosyaları temel kayıttan farklı (${d}); yetki kararı verilmez. Değişikliği siz yaptıysanız kendi terminalinizde \`anafor protect accept\` çalıştırın.`,
+      `Korunan yetki veya ayar dosyaları temel kayıttan farklı (${d}); yetki kararı verilmez. Değişikliği siz yaptıysanız kendi terminalinizde \`anafor protect accept --yes\` çalıştırın.`,
+    osSandboxRequired: (w: string) =>
+      `security.require_os_sandbox açık: ${w} işçisi bu platformda OS sandbox'ı ile çalışmıyor, yazma işi verilmedi. Sandbox'lı bir işçi (ör. codex) seçin ya da WSL2 kullanın.`,
     protectedNoBaseline:
-      'Korunan durum için temel kayıt yok; yetki kararı verilmez. `anafor protect accept` çalıştırın.',
+      'Korunan durumun temel kaydı bozuk; yetki kararı verilmez ve iş başlatılmaz. Dosyaları kontrol edip kendi terminalinizde `anafor protect accept --yes` çalıştırın.',
     dispatchOverlap: (taskId: string, files: string) =>
       `Dosya çakışması: ${taskId} göreviyle ${files}; önce o görevi birleştirmeyi ya da sıralı çalıştırmayı düşünün.`,
     autoContinueInstructions: (items: string, check: string) =>

@@ -207,9 +207,16 @@ export class CirakAdapter implements WorkerAdapter {
   private readonly osSandbox: CirakOsSandbox;
   private readonly platform: NodeJS.Platform;
 
-  /** Bu platformda işçi OS sandbox'ı ile çalışacak mı? */
+  /**
+   * İşçi OS sandbox'ı GARANTİLİ mi? Yalnız `required` modunda (`failIfUnavailable`): `auto` modunda
+   * Claude Code sandbox kurulamazsa (ör. Linux'ta bubblewrap yoksa) sandbox'sız devam edebilir.
+   */
   osSandboxActive(): boolean {
-    return this.osSandbox !== 'off' && SANDBOX_PLATFORMS.includes(this.platform);
+    return (
+      this.osSandbox === 'required' &&
+      this.userConfig !== 'inherit' &&
+      SANDBOX_PLATFORMS.includes(this.platform)
+    );
   }
 
   /**
@@ -292,7 +299,7 @@ export class CirakAdapter implements WorkerAdapter {
       roles: ['implementation', 'review', 'analysis', 'test'],
       structuredOutput: 'native',
       resume: true,
-      sandbox: this.userConfig !== 'inherit' && this.osSandboxActive() ? 'native' : 'none',
+      sandbox: this.osSandboxActive() ? 'native' : 'none',
       writesFiles: true,
       costTier: 'low',
       maxConcurrency: this.maxConcurrency,
@@ -326,6 +333,13 @@ export class CirakAdapter implements WorkerAdapter {
       '--json-schema',
       schema,
       '--strict-mcp-config',
+      ...(this.userConfig === 'inherit' && this.osSandbox === 'required'
+        ? (() => {
+            throw new Error(
+              'cirak os_sandbox "required" needs user_config "isolate"; the sandbox settings are not applied in "inherit" mode.',
+            );
+          })()
+        : []),
       ...(this.userConfig !== 'inherit'
         ? [
             '--disable-slash-commands',

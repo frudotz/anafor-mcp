@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -22,8 +23,13 @@ import { auditDirFor } from '../core/audit-path.js';
  *    başarısız sayar.
  *  - Yetki kararları (`operation_authorize`) temel kayıtla uyuşmayan durumda verilmez.
  *
- * Sınır: OS sandbox'ı olmayan bir işçi (yerel Windows'ta cirak) temel kayıt dosyasını da
- * değiştirebilir. Bu yüzden bu katman tek başına güvenlik sınırı sayılmaz.
+ * Meşru yazıcılar temel kaydı yalnız KENDİ yazdıkları yollar için günceller; böylece o anda diskte
+ * duran başka bir değişiklik (ör. işçinin) meşru bir yazımla birlikte kabul edilmez.
+ *
+ * Sınır: OS sandbox'ı olmayan bir işçi kullanıcıyla aynı yetkiyle çalışır; temel kayıt dosyasını
+ * da yeniden yazabilir. Dosya tabanlı hiçbir bütünlük denetimi buna karşı sınır olamaz. Bu yüzden
+ * bu katman tek başına güvenlik sınırı sayılmaz; `security.require_os_sandbox` yazma işlerini
+ * yalnız OS sandbox'lı işçilere verir.
  */
 
 export const BASELINE_FILE = 'protected-baseline.json';
@@ -62,6 +68,11 @@ export function snapshot(root: string): ProtectedSnapshot {
   const out: ProtectedSnapshot = {};
   for (const rel of protectedFiles(root)) {
     try {
+      // Sembolik bağ içerikten bağımsız olarak fark sayılır (hedefi sonradan değiştirilebilir).
+      if (lstatSync(join(root, rel)).isSymbolicLink()) {
+        out[rel] = { sha256: 'symlink', content: '' };
+        continue;
+      }
       const buf = readFileSync(join(root, rel));
       out[rel] = { sha256: sha(buf), content: buf.toString('base64') };
     } catch {
@@ -72,11 +83,18 @@ export function snapshot(root: string): ProtectedSnapshot {
 }
 
 export function loadBaseline(root: string): ProtectedSnapshot | null {
+  const s = baselineState(root);
+  return s === 'missing' || s === 'corrupt' ? null : s;
+}
+
+/** Temel kayıt durumu: yok, bozuk ya da kayıt. Bozuk kayıt ilk kullanım sayılmaz (fail-closed). */
+export function baselineState(root: string): ProtectedSnapshot | 'missing' | 'corrupt' {
+  if (!existsSync(baselinePath(root))) return 'missing';
   try {
     const v = JSON.parse(readFileSync(baselinePath(root), 'utf8')) as { files?: ProtectedSnapshot };
-    return v.files && typeof v.files === 'object' ? v.files : null;
+    return v.files && typeof v.files === 'object' && !Array.isArray(v.files) ? v.files : 'corrupt';
   } catch {
-    return null;
+    return 'corrupt';
   }
 }
 
@@ -97,13 +115,27 @@ export function securityAudit(
   }
 }
 
-/** Meşru bir yazımdan sonra güncel durumu temel kayıt olarak kabul eder. */
+/**
+ * Güncel durumu temel kayda işler. `paths` verilirse yalnız o yollar güncellenir (meşru
+ * yazıcılar); verilmezse tüm korunan dosyalar kabul edilir (ilk kullanım ya da kullanıcının
+ * `anafor protect accept` komutu). Temel kayıt yoksa ya da bozuksa yol kapsamlı çağrı yalnız o
+ * yolları yazar; diğer dosyalar kayıtsız kalır ve fark olarak görünür.
+ */
 export function acceptBaseline(
   root: string,
   reason: string,
+  paths?: string[],
   env: NodeJS.ProcessEnv = process.env,
 ): ProtectedSnapshot {
-  const files = snapshot(root);
+  const cur = snapshot(root);
+  let files: ProtectedSnapshot = cur;
+  if (paths) {
+    files = { ...(loadBaseline(root) ?? {}) };
+    for (const p of paths.map((x) => x.split('\\').join('/'))) {
+      if (cur[p]) files[p] = cur[p];
+      else delete files[p];
+    }
+  }
   if (!existsSync(anaforDir(root))) return files;
   writeFileSync(
     baselinePath(root),
@@ -111,15 +143,24 @@ export function acceptBaseline(
   );
   securityAudit(
     root,
-    { event: 'protected_baseline_accepted', reason, files: Object.keys(files) },
+    {
+      event: 'protected_baseline_accepted',
+      reason,
+      scope: paths ? 'paths' : 'all',
+      files: paths ?? Object.keys(files),
+    },
     env,
   );
   return files;
 }
 
-/** Temel kayıt yoksa oluşturur (ilk kullanımda güven). */
-export function ensureBaseline(root: string): ProtectedSnapshot {
-  return loadBaseline(root) ?? acceptBaseline(root, 'initial');
+/**
+ * Temel kayıt yoksa oluşturur (ilk kullanımda güven). Bozuk kayıt yeniden güvenilmez: `null`.
+ */
+export function ensureBaseline(root: string): ProtectedSnapshot | null {
+  const s = baselineState(root);
+  if (s === 'corrupt') return null;
+  return s === 'missing' ? acceptBaseline(root, 'initial') : s;
 }
 
 export function diffProtected(base: ProtectedSnapshot, cur: ProtectedSnapshot): ProtectedDiff {
@@ -149,14 +190,21 @@ export function verifyProtected(root: string): {
   return { ok: diffEmpty(diff), baseline: true, diff };
 }
 
-/** Diski temel kayda döndürür; geri yüklenen yolları verir. */
+/**
+ * Diski temel kayda döndürür; geri yüklenen yolları verir. Yazmadan önce hedef silinir: işçinin
+ * bıraktığı sembolik bağ ya da bağlantı izlenmez, Anafor başka bir dosyanın üzerine yazmaz.
+ */
 export function restoreProtected(root: string, base: ProtectedSnapshot): string[] {
   const diff = diffProtected(base, snapshot(root));
   const touched: string[] = [];
   for (const rel of [...diff.changed, ...diff.removed]) {
     const abs = join(root, rel);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, Buffer.from(base[rel]!.content, 'base64'));
+    const parent = dirname(abs);
+    const pst = lstatSync(parent, { throwIfNoEntry: false });
+    if (pst && !pst.isDirectory()) rmSync(parent, { force: true });
+    mkdirSync(parent, { recursive: true });
+    rmSync(abs, { force: true, recursive: true });
+    writeFileSync(abs, Buffer.from(base[rel]!.content, 'base64'), { flag: 'wx' });
     touched.push(rel);
   }
   for (const rel of diff.added) {

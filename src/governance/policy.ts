@@ -88,7 +88,7 @@ export function ensurePolicy(anaforDir: string, projectId: string): OperationPol
   const p = policyPath(anaforDir);
   if (!existsSync(p)) {
     writeFileSync(p, JSON.stringify(defaultPolicy(projectId), null, 2) + '\n');
-    acceptBaseline(dirname(anaforDir), 'policy created');
+    acceptBaseline(dirname(anaforDir), 'policy created', ['.anafor/policy.json']);
   }
   return JSON.parse(readFileSync(p, 'utf8')) as OperationPolicy;
 }
