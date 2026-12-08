@@ -73,25 +73,28 @@ const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** Araç adı TOML anahtarına doğrudan girer: nokta ve tırnak yok. */
 const TOOL = /^[A-Za-z0-9_-]{1,128}$/;
 const ROLES: readonly Role[] = ['implementation', 'review', 'analysis', 'test'];
-/** Satır içi kod ya da modül çalıştıran bayraklar: taranan kaynakla bağı yok. */
-const INLINE_FLAGS = new Set([
-  '-e',
+/** Satır içi kod, modül ya da ortam dosyası yükleyen uzun bayraklar (her komutta, harf duyarsız). */
+const INLINE_LONG = new Set([
   '--eval',
-  '-p',
   '--print',
-  '-c',
-  '-m',
   '--command',
-  '-r',
   '--require',
   '--import',
   '--loader',
   '--experimental-loader',
-  // Ortam dosyası NODE_OPTIONS gibi değişkenlerle kod yükleyebilir (#133 L2).
   '--env-file',
   '--env-file-if-exists',
-  '-X',
+  '--encodedcommand',
 ]);
+/**
+ * Yorumlayıcılar ve kabuklar (#133 takip LOW-1/2): kısa bayrak kuralları yalnız bunlarda uygulanır.
+ * Baştaki harf dizisinde `c`, `e`, `m`, `p`, `r` ya da `X` varsa (`-c`, `-cimport…`, `-mjson.tool`,
+ * `-IsBuc`, `-Xdev`, `-Command`) ret; büyük harf duyarlıdır (Python `-E`, `-I`, `-B` serbest).
+ * Diğer çalıştırılabilir dosyaların tek tireli seçenekleri (`-port`, `-dir`) etkilenmez.
+ */
+const INTERPRETER =
+  /^(?:node|nodejs|python|pythonw|py|ruby|perl|php|deno|lua|luajit|julia|rscript|pwsh|powershell|bash|sh|zsh|dash|ksh|fish|cmd)(?:[\d.]*)$/;
+const INLINE_SHORT = /^-[A-Za-z]*[cemprX]/;
 /** Çalışma anında paket indiren/çalıştıran araçlar: içerik özete girmez. */
 const RUNNERS = new Set([
   'npx',
@@ -349,15 +352,14 @@ function commandProblem(
     .replace(/\.(exe|cmd|bat|com|ps1)$/, '');
   if (RUNNERS.has(head))
     return `paket çalıştırıcı (${head}) güvenilir kayda uygun değil: çalışma anında indirilen kod özete girmez`;
-  // Birleşik kısa bayraklar (`-Ic`, `-pe`) da yakalanır (#133 L2).
-  const flag = command
-    .slice(1)
-    .find(
-      (a) =>
-        INLINE_FLAGS.has(a.split('=')[0]!) ||
-        INLINE_FLAGS.has(a.split('=')[0]!.toLowerCase()) ||
-        /^-(?=[A-Za-z]{2,4}$)[A-Za-z]*[cempr]/.test(a.split('=')[0]!),
-    );
+  const interp = INTERPRETER.test(head);
+  const flag = command.slice(1).find((arg) => {
+    const k = arg.split('=')[0]!;
+    if (k.startsWith('--')) return INLINE_LONG.has(k.toLowerCase());
+    if (!interp) return false;
+    if (head === 'cmd') return /^\/[ck]/i.test(k);
+    return INLINE_SHORT.test(k);
+  });
   if (flag) return `satır içi kod ya da modül bayrağı (${flag}) güvenilir kayda uygun değil`;
   const exe = resolveExecutable(command[0]!, sourceDir, env);
   const script = command

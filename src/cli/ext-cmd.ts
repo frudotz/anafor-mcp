@@ -220,7 +220,8 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
     } else {
       const name = rest[0];
       const source = flag('source');
-      if (!name || name.startsWith('--') || !source || !tail) return { lines: [help()], code: 2 };
+      if (!name || name.startsWith('--') || !source || !tail?.length)
+        return { lines: [help()], code: 2 };
       out = addMcp(root, name, tail!, source, { bin, acceptRisk });
     }
     return { lines: formatOutcome(out), code: out.status === 'installed' ? 0 : 1 };

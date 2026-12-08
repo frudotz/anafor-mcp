@@ -279,7 +279,7 @@ describe('inceleme bulguları (#133)', () => {
   });
 
   it('H2: satır içi kod, paket çalıştırıcı ve kaynağa bağlı olmayan komut reddedilir', () => {
-    expect(() => trust({ command: [exe, '-e', 'payload'] })).toThrow(/satır içi/);
+    expect(() => trust({ command: ['node', '-e', 'payload'] })).toThrow(/satır içi/);
     expect(() => trust({ command: [exe, '--eval=x', 'server.js'] })).toThrow(/satır içi/);
     expect(() => trust({ command: ['npx', 'some-mcp'] })).toThrow(/paket çalıştırıcı/);
     expect(() => trust({ command: [exe] })).toThrow(/kaynağa bağlı değil/);
@@ -370,10 +370,27 @@ describe('düşük seviye bulgular (#133 takip)', () => {
       trust({ command: [exe, `--config=${join(project, '.env')}`, 'server.js'] }),
     ).toThrow(/proje içinde/);
     expect(() => trust({ command: [exe, '--env-file=x.env', 'server.js'] })).toThrow(/satır içi/);
-    expect(() => trust({ command: [exe, '-Ic', 'print(1)', 'server.js'] })).toThrow(/satır içi/);
-    expect(() => trust({ command: [exe, '-X', 'dev', 'server.js'] })).toThrow(/satır içi/);
+    expect(() => trust({ command: ['python3', '-Ic', 'print(1)', 'server.js'] })).toThrow(
+      /satır içi/,
+    );
+    expect(() => trust({ command: ['python', '-X', 'dev', 'server.js'] })).toThrow(/satır içi/);
     // Sıradan uzun tek tireli seçenekler etkilenmez.
     expect(trust({ command: [exe, '-verbose', 'server.js'] }).name).toBe('probe');
+    // Yorumlayıcılarda (#135 LOW-1/2): ekli değerler, uzun kümeler ve kabuklar.
+    for (const c of [
+      ['python', '-cimport os', 'server.js'],
+      ['python3.12', '-mjson.tool', 'server.js'],
+      ['python', '-IsBuc', 'x', 'server.js'],
+      ['pwsh', '-Command', 'x', 'server.js'],
+      ['cmd', '/c', 'x', 'server.js'],
+      ['node', '--EVAL=1', 'server.js'],
+    ])
+      expect(() => trust({ command: c })).toThrow(/satır içi/);
+    // Sıkılaştırma bayrakları ve yorumlayıcı olmayan dosyaların tek tireli seçenekleri serbest.
+    expect(() => trust({ command: ['python', '-E', '-I', '-B', 'server.js'] })).not.toThrow(
+      /satır içi/,
+    );
+    expect(trust({ command: [exe, '-port', '8080', '-dir', 'x', 'server.js'] }).name).toBe('probe');
   });
 
   it('L4: projenin atasını gösteren bağ reddedilir (proje dosyaları özetlenmez)', () => {
