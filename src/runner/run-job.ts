@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process';
-import { ANAFOR_VERSION } from '../version.js';
 import { recordJobObservation } from '../governance/authz-observe.js';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -115,9 +114,6 @@ export async function runJob(
   if (job.state !== 'starting' && !tryTransition(() => store.transitionJob(job.id, 'starting'))) {
     return store.mustGetJob(job.id); // iptal edilmiş veya zaten başlatılmış
   }
-
-  // Ölçüm kohortu (#110, #122): bu olaydan itibaren işler `current` kohortta sayılır.
-  store.appendEvent(job.id, 'runtime', `anafor ${ANAFOR_VERSION} metrics=1`);
 
   const adapter = adapters.get(job.worker);
   if (!adapter) return fail(`Bilinmeyen işçi: ${job.worker}`);

@@ -12,8 +12,9 @@ kullanım:
   anafor doctor [dizin] [--json]
                           ortam, proje ve işçi kontrolü (--json: yapay zekâ ajanları için)
   anafor permissions [--workers] [--days N] [--json]
-  anafor metrics [--cohort historical|current|all] [--json]
                           izin retlerini ve dar allow önerilerini gösterir
+  anafor metrics [--cohort historical|current|all] [--json]
+                          sağlayıcılar arası işçi metrikleri (tamamlanma, kalite, M3, süre, token)
   anafor update [--check] son sürümü indirir, SHA256 doğrular, kurar ve plugin'i yeniler
   anafor mcp [dizin]      MCP sunucusunu stdio üzerinde başlatır
   anafor migrate [dizin]  eski .orchestrator/ durumunu .anafor/'a kopyalar (kaynak değişmez)

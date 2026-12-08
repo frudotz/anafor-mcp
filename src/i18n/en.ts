@@ -14,8 +14,9 @@ usage:
   anafor doctor [dir] [--json]
                           environment, project and worker checks (--json: for AI agents)
   anafor permissions [--workers] [--days N] [--json]
-  anafor metrics [--cohort historical|current|all] [--json]
                           show permission denials and narrow allow suggestions
+  anafor metrics [--cohort historical|current|all] [--json]
+                          cross-provider worker metrics (completion, quality, M3, duration, tokens)
   anafor update [--check] download the latest release, verify SHA-256, install, refresh plugin
   anafor mcp [dir]        start the MCP server on stdio
   anafor migrate [dir]    copy legacy .orchestrator/ state into .anafor/ (source untouched)

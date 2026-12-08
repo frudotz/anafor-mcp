@@ -129,8 +129,14 @@ describe('Store', () => {
     store.appendEvent(job.id, 'message', 'a');
     store.appendEvent(job.id, 'command', 'b');
     const evs = store.listEvents(job.id);
-    expect(evs.map((e) => e.seq)).toEqual([1, 2]);
-    expect(store.listEvents(job.id, 1)).toHaveLength(1);
+    // İlk olay, iş oluşturulurken yazılan ölçüm kohortu olayıdır (#110, #122).
+    expect(evs.map((e) => [e.seq, e.type])).toEqual([
+      [1, 'runtime'],
+      [2, 'message'],
+      [3, 'command'],
+    ]);
+    expect(evs[0]!.summary).toMatch(/^anafor \S+ metrics=1$/);
+    expect(store.listEvents(job.id, 2)).toHaveLength(1);
   });
 
   it('veritabanı yeniden açılınca durum korunur', () => {
