@@ -18,10 +18,14 @@ export function workerGuardRelevant(input: PreToolUseInput): boolean {
     return /\b(?:claude|codex|gemini|skills?|anafor)\b|\.anafor|\.mcp\.json/i.test(cmd);
   }
   if (EDIT_TOOLS.has(tool)) {
-    let p = String(ti.file_path ?? ti.notebook_path ?? '');
-    // İşçinin worktree'si `.anafor/worktrees/` altındadır: çalışma dizini içindeki yollar göreli denetlenir.
+    const raw = String(ti.file_path ?? ti.notebook_path ?? '');
+    if (!raw) return false;
+    // İşçinin worktree'si `.anafor/worktrees/` altındadır: çalışma dizini içindeki yollar göreli,
+    // dışındakiler (`../../policy.json` dahil) çözülmüş mutlak yolla denetlenir.
+    const abs = isAbsolute(raw) ? raw : resolve(input.cwd ?? process.cwd(), raw);
+    let p = abs;
     if (input.cwd) {
-      const r = relative(input.cwd, isAbsolute(p) ? p : resolve(input.cwd, p));
+      const r = relative(input.cwd, abs);
       if (!r.startsWith('..') && !isAbsolute(r)) p = r;
     }
     return /skills|\.mcp\.json|\.anafor/i.test(p);

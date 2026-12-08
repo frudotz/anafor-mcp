@@ -196,13 +196,18 @@ export class CirakAdapter implements WorkerAdapter {
   /**
    * `isolate` modunda oturumluk ayar (#107). Kullanıcının ayar dosyalarına hiç yazılmaz.
    *  - Kullanıcı ve proje ayarındaki etkin eklentiler (izin listesi hariç) bu oturum için kapatılır.
-   *  - Anafor'un kendi eklentisi de kapatılır; yerine yalnız işçi koruması hook'u verilir. Koruma
-   *    giriş noktası bulunamazsa Anafor eklentisi açık bırakılır (mevcut koruma kaldırılmaz).
+   *  - Anafor'un kendi eklentisi de kapatılır; yerine yalnız işçi koruması hook'u verilir.
+   *    Koruma giriş noktası bulunamazsa işçi başlatılmaz: eklentinin yönetici hook'ları işçide
+   *    çalışmadığından onu açık bırakmak koruma sağlamaz (#114 incelemesi).
    */
   isolationSettings(workdir: string): Record<string, unknown> {
     const configDir =
       this.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
     const hookEntry = this.hookEntry === undefined ? DEFAULT_HOOK_ENTRY() : this.hookEntry;
+    if (!hookEntry)
+      throw new Error(
+        'Anafor worker guard entry point (dist/cli/hook.js) not found; run `npm run build` or set workers.cirak.user_config to "inherit".',
+      );
     const enabled = enabledPluginIds([
       join(configDir, 'settings.json'),
       join(workdir, '.claude', 'settings.json'),
@@ -211,12 +216,11 @@ export class CirakAdapter implements WorkerAdapter {
     const enabledPlugins: Record<string, boolean> = {};
     for (const id of [...enabled, ...DISABLED_BUILTIN_PLUGINS]) {
       if (this.plugins.includes(id)) continue;
-      if (!hookEntry && id.startsWith('anafor@')) continue;
       enabledPlugins[id] = false;
     }
-    const settings: Record<string, unknown> = { enabledPlugins };
-    if (hookEntry) {
-      settings.hooks = {
+    return {
+      enabledPlugins,
+      hooks: {
         PreToolUse: [
           {
             matcher: 'Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell',
@@ -229,9 +233,8 @@ export class CirakAdapter implements WorkerAdapter {
             ],
           },
         ],
-      };
-    }
-    return settings;
+      },
+    };
   }
 
   async detect(): Promise<WorkerAvailability> {

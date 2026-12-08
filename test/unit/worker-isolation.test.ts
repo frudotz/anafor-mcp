@@ -8,7 +8,7 @@ import {
 } from '../../src/adapters/cirak.js';
 import { DEFAULT_CONFIG } from '../../src/core/config.js';
 import { runHook } from '../../src/hooks/entry.js';
-import { decideWorker, workerGuardRelevant } from '../../src/hooks/worker-guard.js';
+import { decideWorker, guardRoot, workerGuardRelevant } from '../../src/hooks/worker-guard.js';
 import { tempDir } from '../helpers.js';
 
 // #107: cirak işçisinin eklenti yalıtımı ve işçi koruması.
@@ -81,12 +81,12 @@ describe('cirak eklenti yalıtımı', () => {
     expect(hook.hooks[0].command).toMatch(/"\/x\/dist\/cli\/hook\.js" worker-guard$/);
   });
 
-  it('koruma giriş noktası yoksa Anafor eklentisi açık bırakılır, hook verilmez', () => {
+  it('koruma giriş noktası yoksa işçi korumasız başlatılmaz', () => {
     const a = new CirakAdapter({ claudeConfigDir: home, hookEntry: null });
-    const s = settingsArg(a.args(job(t.dir)))!;
-    expect(s.enabledPlugins['anafor@anafor-local']).toBeUndefined();
-    expect(s.enabledPlugins['grill@vetted-local']).toBe(false);
-    expect(s.hooks).toBeUndefined();
+    expect(() => a.args(job(t.dir))).toThrow(/worker guard entry point/);
+    // inherit modu koruma hook'u kullanmaz, etkilenmez.
+    const b = new CirakAdapter({ claudeConfigDir: home, hookEntry: null, userConfig: 'inherit' });
+    expect(() => b.args(job(t.dir))).not.toThrow();
   });
 
   it('inherit: argümanlar bugünküyle birebir aynı (--settings yok)', () => {
@@ -108,7 +108,7 @@ describe('cirak eklenti yalıtımı', () => {
       '--permission-mode',
       'acceptEdits',
       '--allowedTools',
-      ...new CirakAdapter().args(j).slice(new CirakAdapter().args(j).indexOf('--allowedTools') + 1),
+      ...args.slice(args.indexOf('--allowedTools') + 1),
     ]);
   });
 
@@ -135,7 +135,7 @@ describe('cirak eklenti yalıtımı', () => {
     const file = join(home, 'settings.json');
     const before = readFileSync(file, 'utf8');
     const mtime = statSync(file).mtimeMs;
-    new CirakAdapter({ claudeConfigDir: home }).args(job(t.dir));
+    new CirakAdapter({ claudeConfigDir: home, hookEntry: '/x/dist/cli/hook.js' }).args(job(t.dir));
     expect(readFileSync(file, 'utf8')).toBe(before);
     expect(statSync(file).mtimeMs).toBe(mtime);
   });
@@ -189,6 +189,9 @@ describe('işçi koruması (worker-guard)', () => {
     write(join(root, '.anafor', 'policy.json')),
     write(join(root, '.anafor', 'grants', 'g.json')),
     write(join(root, '.anafor', 'worktrees', 'other', 'a.ts')),
+    write(join(workdir, '.anafor', 'config.json')),
+    write('../../policy.json'),
+    write('.anafor/config.json'),
     bash(`echo {} > ${join(root, '.anafor', 'policy.json')}`),
     bash("node -e \"require('fs').writeFileSync('../../policy.json','x')\" # .anafor/policy.json"),
     bash('anafor grant add --tool Bash'),
@@ -242,6 +245,48 @@ describe('işçi koruması (worker-guard)', () => {
     const audit = readFileSync(join(root, '.anafor', 'audit', 'interventions.jsonl'), 'utf8');
     expect(audit).toContain('worker_guard_violation');
     expect(await runHook('worker-guard', JSON.stringify(bash('npm test')), env)).toBe('');
+  });
+
+  it('işçi worktree içinde sahte .anafor/ yaratarak korumayı kapatamaz (#114 incelemesi)', async () => {
+    // Ortam değişkeni olmadan da (eski başlatma) worktree içindeki .anafor/ kök sayılmaz.
+    mkdirSync(join(workdir, '.anafor'), { recursive: true });
+    writeFileSync(
+      join(workdir, '.anafor', 'config.json'),
+      JSON.stringify({ extensions: { enforce: 'off' } }),
+    );
+    expect(guardRoot({}, workdir, home).root).toBe(root);
+    const env = { ANAFOR_WORKER: '1' } as NodeJS.ProcessEnv;
+    for (const input of [
+      write(join(root, '.anafor', 'policy.json')),
+      write(join(root, '.mcp.json')),
+      bash('npx skills add foo/bar'),
+    ]) {
+      const out = await runHook('worker-guard', JSON.stringify(input), env);
+      expect(JSON.parse(out).hookSpecificOutput.permissionDecision, JSON.stringify(input)).toBe(
+        'deny',
+      );
+    }
+  });
+
+  it('ANAFOR_GUARD_ROOT kökü sabitler; ANAFOR_PROJECT_ROOT ve CLAUDE_PROJECT_DIR yok sayılır', () => {
+    const other = join(t.dir, 'other');
+    expect(guardRoot({ ANAFOR_GUARD_ROOT: root }, workdir, home).root).toBe(root);
+    expect(
+      guardRoot({ ANAFOR_PROJECT_ROOT: other, CLAUDE_PROJECT_DIR: other }, workdir, home).root,
+    ).toBe(root);
+  });
+
+  it('işçi proje kökünde çalışıyorsa da .anafor/ yazılamaz', () => {
+    const c = { ...ctx(), workdir: root };
+    const w = {
+      cwd: root,
+      tool_name: 'Write',
+      tool_input: { file_path: join(root, '.anafor', 'policy.json') },
+    };
+    expect(decideWorker(w, c)?.action).toBe('deny');
+    expect(
+      decideWorker({ ...w, tool_input: { file_path: join(root, 'src', 'a.ts') } }, c),
+    ).toBeNull();
   });
 
   it('varsayılan ayar: proje bulunamazsa eklenti kapısı yine uygulanır', () => {

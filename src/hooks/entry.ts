@@ -53,5 +53,15 @@ export async function runHookProcess(event: string): Promise<void> {
     if (out) process.stdout.write(out);
   } catch (e) {
     process.stderr.write(`[anafor hook] ${(e as Error).message}\n`);
+    // İşçi koruması bir güvenlik kapısıdır: hata durumunda reddeder (fail-closed).
+    if (event === 'worker-guard') process.stdout.write(WORKER_GUARD_ERROR_DENY);
   }
 }
+
+const WORKER_GUARD_ERROR_DENY = JSON.stringify({
+  hookSpecificOutput: {
+    hookEventName: 'PreToolUse',
+    permissionDecision: 'deny',
+    permissionDecisionReason: 'Anafor worker guard error; the call was blocked (fail-closed).',
+  },
+});

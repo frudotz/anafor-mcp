@@ -33,6 +33,18 @@ describe('hook giriş noktası (runHook)', () => {
       const expected = runPreToolUse(input, env);
       expect(await runHook('pre-tool-use', JSON.stringify(input), env)).toBe(expected);
     }
+    // Eşitlik "ikisi de boş" ile geçmesin: eklenti kapısı girdileri gerçekten reddedilir.
+    for (const i of inputs.slice(3, 6)) {
+      const out = await runHook('pre-tool-use', JSON.stringify({ ...i, cwd: t.dir }), env);
+      expect(out, JSON.stringify(i)).toContain('"permissionDecision":"deny"');
+    }
+  });
+
+  it('worker-guard: hata durumunda reddeder (fail-closed)', async () => {
+    const { runHookProcess } = await import('../../src/hooks/entry.js');
+    expect(typeof runHookProcess).toBe('function');
+    // Bozuk JSON runHook'ta hata fırlatır; süreç sarmalayıcısı worker-guard için deny yazar.
+    await expect(runHook('worker-guard', '{bozuk')).rejects.toThrow();
   });
 
   it('session-start çıktısı runSessionStart ile aynı', async () => {
@@ -93,7 +105,8 @@ describe.runIf(existsSync(resolve('dist/cli/hook.js')))('derlenmiş hook giriş 
         tool_name: 'Bash',
         tool_input: { command: 'claude plugin install foo' },
       });
-      const env = { ...process.env, ANAFOR_PROJECT_ROOT: t.dir };
+      const env: NodeJS.ProcessEnv = { ...process.env, ANAFOR_PROJECT_ROOT: t.dir };
+      delete env.ANAFOR_WORKER; // test bir Anafor işçisinde çalışsa da yönetici yolu ölçülür
       const run = (args: string[]) =>
         spawnSync(process.execPath, args, { input, env, encoding: 'utf8' }).stdout;
       const fresh = run([resolve('dist/cli/hook.js'), 'pre-tool-use']);
@@ -103,5 +116,13 @@ describe.runIf(existsSync(resolve('dist/cli/hook.js')))('derlenmiş hook giriş 
     } finally {
       t.cleanup();
     }
+  });
+
+  it('worker-guard süreci bozuk girdide reddeder (fail-closed)', () => {
+    const r = spawnSync(process.execPath, [resolve('dist/cli/hook.js'), 'worker-guard'], {
+      input: '{bozuk',
+      encoding: 'utf8',
+    });
+    expect(r.stdout).toContain('"permissionDecision":"deny"');
   });
 });

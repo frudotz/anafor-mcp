@@ -1,6 +1,6 @@
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DEFAULT_CONFIG, loadConfig } from '../core/config.js';
-import { resolveProjectRoot } from '../core/project-root.js';
+import { findAnaforRoot } from '../core/project-root.js';
 import { extensionGuard } from '../extensions/guard.js';
 import { m } from '../i18n/index.js';
 import { classifyShell, type Decision, type PreToolUseInput } from './director.js';
@@ -49,8 +49,12 @@ export function decideWorker(
     const p = String(ti.file_path ?? ti.notebook_path ?? '');
     if (p) {
       const abs = isAbsolute(p) ? p : resolve(input.cwd ?? ctx.workdir, p);
-      const anaforDir = join(ctx.root, '.anafor');
-      if (inside(anaforDir, abs) && !inside(ctx.workdir, abs))
+      // Ana projenin `.anafor/` dizini (worktree dışı) ve çalışma dizininde yeni bir `.anafor/`
+      // (sahte proje kökü yaratma) yazılamaz. İşçi kökte çalışıyorsa ikisi aynı dizindir.
+      if (
+        inside(join(ctx.workdir, '.anafor'), abs) ||
+        (inside(join(ctx.root, '.anafor'), abs) && !inside(ctx.workdir, abs))
+      )
         return { action: 'deny', reason: t.anaforState };
     }
   }
@@ -74,13 +78,36 @@ export function decideWorker(
   return null;
 }
 
+/**
+ * Korumanın proje kökü. Öncelik: başlatmada sabitlenen `ANAFOR_GUARD_ROOT` (işçi değiştiremez).
+ * Yoksa yukarı arama yapılır ama çalışma dizini içindeki `.anafor/` dizinleri atlanır: işçi
+ * worktree'sinde kendi `.anafor/config.json`'ını yaratıp korumayı kapatamaz.
+ * `ANAFOR_PROJECT_ROOT` ve `CLAUDE_PROJECT_DIR` burada kullanılmaz.
+ */
+export function guardRoot(
+  env: NodeJS.ProcessEnv,
+  workdir: string,
+  home?: string,
+): { root: string; initialized: boolean } {
+  if (env.ANAFOR_GUARD_ROOT) return { root: resolve(env.ANAFOR_GUARD_ROOT), initialized: true };
+  let start = workdir;
+  for (;;) {
+    const found = findAnaforRoot(start, home);
+    if (!found) return { root: workdir, initialized: false };
+    if (!inside(workdir, found)) return { root: found, initialized: true };
+    const parent = dirname(found);
+    if (parent === found) return { root: workdir, initialized: false };
+    start = parent;
+  }
+}
+
 /** Hook giriş noktası: Claude Code PreToolUse çıktısı üretir (deny) ya da boş döner. */
 export function runWorkerGuard(
   input: PreToolUseInput,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const workdir = resolve(input.cwd ?? process.cwd());
-  const project = resolveProjectRoot(env, workdir);
+  const project = guardRoot(env, workdir);
   // Proje bulunamazsa (beklenmez: worktree proje altında) varsayılan ayarla, çalışma dizini için uygulanır.
   const root = project.initialized ? project.root : workdir;
   const config = project.initialized ? loadConfig(root) : DEFAULT_CONFIG;
