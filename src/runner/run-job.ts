@@ -40,7 +40,11 @@ import {
 } from '../governance/protected-state.js';
 import { ACTIVE_JOB_STATES } from '../core/states.js';
 import { isRateLimitError } from '../core/rate-limit.js';
-import { detectTestCommand, generateTestEvidenceAsync } from '../governance/evidence.js';
+import {
+  detectTestCommand,
+  generateTestEvidenceAsync,
+  verificationCommands,
+} from '../governance/evidence.js';
 import { StoreError, type Job, type Store, type TokenUsage } from '../store/store.js';
 import { m } from '../i18n/index.js';
 
@@ -129,6 +133,7 @@ export async function runJob(
     const rc = {
       sandbox: caps.sandbox,
       structured: caps.structuredOutput,
+      ...(loadConfig(store.paths.root).review.verify_commands === true ? { verify: 'on' } : {}),
       ...(adapter.runtimeConfig?.({ model: job.model, env: opts.env ?? process.env }) ?? {}),
     };
     store.appendEvent(
@@ -276,7 +281,17 @@ ${r.stderr ?? ''}`,
     job.workspaceMode !== 'readonly';
   if (networkRequested)
     store.appendEvent(job.id, 'network', networkApplied ? 'enabled' : 'requested-not-applied');
+  // K4 (#110 A1): salt okunur inceleme ve analiz işine yazmayan doğrulama komutları (anahtarla).
+  const verifyCommands =
+    config.review.verify_commands === true &&
+    job.workspaceMode === 'readonly' &&
+    (job.role === 'review' || job.role === 'analysis')
+      ? verificationCommands(job.workdir, config.test_command)
+      : [];
+  if (verifyCommands.length)
+    store.appendEvent(job.id, 'verify_commands', verifyCommands.join(' | '));
   const prompt = compilePrompt(task, job, {
+    ...(verifyCommands.length ? { verifyCommands } : {}),
     ...(networkApplied ? { network: true } : {}),
     ...(resumed ? { resumed } : {}),
     ...(memory ? { memory } : {}),
@@ -298,6 +313,7 @@ ${r.stderr ?? ''}`,
     sandbox:
       job.workspaceMode === 'readonly' ? ('read-only' as const) : ('workspace-write' as const),
     network: networkApplied,
+    verifyCommands: verifyCommands.length ? verifyCommands : undefined,
     timeoutMs: job.timeoutS * 1000,
     resumeSessionRef: job.sessionRef ?? undefined,
     effort: resolveEffort(config.token_profile, job.role, config.workers[job.worker]?.effort),

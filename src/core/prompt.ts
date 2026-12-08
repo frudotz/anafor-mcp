@@ -23,6 +23,8 @@ const P = {
     reviewRule:
       '- Her kabul ölçütüne karşılandı/kısmen/karşılanmadı kararı ver. Kısmen veya karşılanmadı varsa status completed olsa bile findings içine medium+ bulgu ekle.',
     reportLanguage: '- Raporu iş emrinin dilinde yaz (tr ise Türkçe).',
+    verifyHeader:
+      '## Doğrulama komutları\nBulgularını kanıtlamak için projenin şu doğrulama komutlarını birebir çalıştırabilirsin (dosya yazmazlar; argüman ekleme, düzeltme kipi kullanma). Sonuçlarını bulgu kanıtı olarak yaz:',
     networkOn: `## Ağ izni
 Bu işte ağ erişimi açık (yönetici açtı); bu bölüm, Sınırlar'daki ağ maddesinin yerine geçer.
 - İş emrinin gerektirdiği ağ işlemlerini (ör. gh, curl, git fetch, projenin paket yöneticisi) okuma amaçlı dene; engellenirse "blockers" alanına yaz.
@@ -84,6 +86,8 @@ Son mesajın YALNIZCA WorkerResult v1 şemasına uyan tek bir JSON nesnesi olmal
     reviewRule:
       '- Decide met/partly met/not met for every acceptance criterion. If any is partly met or not met, add a medium+ finding even when status is completed.',
     reportLanguage: '- Write the report in the job order language (if tr, use Turkish).',
+    verifyHeader:
+      '## Verification commands\nTo back your findings, you may run these project verification commands exactly as written (they do not write files; do not add arguments or use fix modes). Report their results as finding evidence:',
     networkOn: `## Network access
 Network access is enabled for this job (the manager enabled it); this section replaces the network rule in Boundaries.
 - Try the read operations the job order requires (for example gh, curl, git fetch, the project's package manager); if they are blocked, write them in "blockers".
@@ -145,6 +149,8 @@ export interface PromptExtras {
   memory?: { method: string; text: string };
   /** İş emri dili (varsayılan: arayüz dili). */
   lang?: Lang;
+  /** Salt okunur işte çalıştırılabilecek doğrulama komutları (K4). */
+  verifyCommands?: string[];
   /** Bu işte ağ izni GERÇEKTEN uygulanıyor (#105); yalnız o zaman ağ kuralı eklenir. */
   network?: boolean;
   /** Worker sandbox environment discovery and focused review context. */
@@ -185,6 +191,8 @@ export function compilePrompt(task: Task, job: Job, extras: PromptExtras = {}): 
     parts.push(
       `## Çalışma ortamı\nÇalışan araçlar: ${extras.environment.working.join(', ') || '(yok)'}\nÇalışmayan araçlar: ${extras.environment.unavailable.join(', ') || '(yok)'}\n${extras.environment.note ?? 'Testleri Anafor iş sonrasında sandbox dışında çalıştıracak; çalışmayan araç için alternatif arama.'}`,
     );
+  if (extras.verifyCommands?.length && (job.role === 'review' || job.role === 'analysis'))
+    parts.push(`${t.verifyHeader}\n${extras.verifyCommands.map((c) => `- \`${c}\``).join('\n')}`);
   if (extras.reviewContext && (job.role === 'review' || job.role === 'analysis')) {
     const ac = extras.reviewContext.autoCheck;
     const acLine = ac

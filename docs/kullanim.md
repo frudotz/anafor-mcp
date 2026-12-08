@@ -198,6 +198,17 @@ Yönetici, ağ gerektiren bir iş için `job_dispatch` çağrısına `network: t
 
 Windows sandbox'ında ağ engeli `EACCES` olarak görünür; bu nedenle `anafor metrics` bunu `sandbox` sınıfında sayar.
 
+### İncelemede doğrulama komutları
+
+`review.verify_commands: true` (varsayılan `false`; #110 A1, K4) salt okunur inceleme ve analiz işlerine projenin yazma yapmayan doğrulama komutlarını verir: `test_command`, package.json içindeki `test`, `lint`, `typecheck` ve `format:check` betikleri. `build` ve `check` çıktı yazdığı için verilmez.
+
+- **İş emri:** komutlar listelenir; işçiden bunları birebir çalıştırması ve sonuçlarını bulgu kanıtı olarak yazması istenir.
+- **cirak:** komutlar birebir izin kuralı olarak eklenir (`Bash(npm test)`, `PowerShell(npm test)`); ek argüman ve kabuk metakarakteri içeren komut kabul edilmez. Yazma araçları yasak kalır. Gerçek Claude Code ile doğrulandı: birebir komut çalışır, `npm test -- --extra` reddedilir.
+- **Codex:** salt okunur sandbox yazmayı zaten engeller; yalnız iş emrindeki liste eklenir.
+- **Kayıt:** iş başına `verify_commands` olayı; `runtime_config` olayında `verify=on`, böylece `anafor metrics --by config` açık ve kapalı işleri ayırır.
+
+Varsayılan, A1 benchmark sonucuna göre belirlenecek.
+
 ### İş durumları
 
 `queued → starting → running → validating → needs_review → approved → merged`

@@ -36,6 +36,8 @@ export interface JobSpec {
   sandbox: 'read-only' | 'workspace-write';
   /** İşe özgü ağ izni (#105); yalnız `workspace-write` sandbox'ında uygulanır. */
   network?: boolean | undefined;
+  /** Salt okunur işte izinli doğrulama komutları (K4); birebir. */
+  verifyCommands?: string[] | undefined;
   timeoutMs: number;
   resumeSessionRef?: string | undefined;
   /** Akıl yürütme düzeyi (token profili, F22); desteklemeyen işçi yok sayar. */

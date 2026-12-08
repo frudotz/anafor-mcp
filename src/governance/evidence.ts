@@ -294,6 +294,31 @@ export function generateScanEvidence(
   };
 }
 
+/** Yazma yapmayan doğrulama betikleri (K4). build ve check çıktı yazdığı için alınmaz. */
+const READ_ONLY_SCRIPTS = ['test', 'lint', 'typecheck', 'format:check'] as const;
+
+/**
+ * Salt okunur işler için tanınmış doğrulama komutları (K4, #110 A1): `test_command` ve
+ * package.json'daki yazmayan betikler. Komutlar birebir verilir (ek argüman yok).
+ */
+export function verificationCommands(cwd: string, testCommand?: string | null): string[] {
+  const out: string[] = [];
+  if (testCommand) out.push(testCommand);
+  const pkg = join(cwd, 'package.json');
+  if (existsSync(pkg)) {
+    try {
+      const j = JSON.parse(readFileSync(pkg, 'utf8')) as { scripts?: Record<string, unknown> };
+      for (const name of READ_ONLY_SCRIPTS) {
+        if (typeof j.scripts?.[name] !== 'string') continue;
+        out.push(name === 'test' ? 'npm test' : `npm run ${name}`);
+      }
+    } catch {
+      // bozuk package.json: komut yok
+    }
+  }
+  return [...new Set(out)];
+}
+
 /** Projede bir test komutu tahmin eder (package.json test betiği). */
 export function detectTestCommand(cwd: string): string | null {
   const pkg = join(cwd, 'package.json');

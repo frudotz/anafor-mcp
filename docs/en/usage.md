@@ -196,6 +196,17 @@ For a job that needs network, the manager adds `network: true` to the `job_dispa
 
 In the Windows sandbox a network block appears as `EACCES`, so `anafor metrics` counts it in the `sandbox` class.
 
+### Verification commands in review
+
+`review.verify_commands: true` (default `false`; #110 A1, K4) gives read-only review and analysis jobs the project verification commands that do not write: `test_command`, and the `test`, `lint`, `typecheck` and `format:check` scripts in package.json. `build` and `check` are not given, because they write output.
+
+- **Job order:** the commands are listed; the worker is asked to run them exactly as written and report their results as finding evidence.
+- **cirak:** the commands are added as exact permission rules (`Bash(npm test)`, `PowerShell(npm test)`); commands with extra arguments or shell metacharacters are not accepted. Write tools stay forbidden. Verified with real Claude Code: the exact command runs, `npm test -- --extra` is denied.
+- **Codex:** the read-only sandbox already blocks writes; only the list in the job order is added.
+- **Record:** a `verify_commands` event per job, and `verify=on` in the `runtime_config` event, so `anafor metrics --by config` separates jobs with and without it.
+
+The default will be decided by the A1 benchmark.
+
 ### Job states
 
 `queued → starting → running → validating → needs_review → approved → merged`
