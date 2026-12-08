@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { bundleStatus, installedClaudeBundles } from '../extensions/bundles.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -111,6 +112,8 @@ export interface ClaudeLiteOptions {
   osSandbox?: CirakOsSandbox;
   /** Testler için platform. */
   platform?: NodeJS.Platform;
+  /** Eklenti paketi kapısı (#109): izinli paketler yalnız taranmış ve değişmemişse açılır. */
+  bundleGate?: boolean;
 }
 
 export type CirakOsSandbox = 'auto' | 'required' | 'off';
@@ -202,6 +205,7 @@ export class CirakAdapter implements WorkerAdapter {
     this.hookEntry = opts.hookEntry;
     this.osSandbox = opts.osSandbox ?? 'auto';
     this.platform = opts.platform ?? process.platform;
+    this.bundleGate = opts.bundleGate ?? true;
   }
 
   private readonly osSandbox: CirakOsSandbox;
@@ -240,6 +244,10 @@ export class CirakAdapter implements WorkerAdapter {
     };
   }
 
+  private readonly bundleGate: boolean;
+  /** Son oturum ayarında kapatılan izinli paketler (uyarı için). */
+  lastDisabledBundles: string[] = [];
+
   /**
    * `isolate` modunda oturumluk ayar (#107). Kullanıcının ayar dosyalarına hiç yazılmaz.
    *  - Kullanıcı ve proje ayarındaki etkin eklentiler (izin listesi hariç) bu oturum için kapatılır.
@@ -261,8 +269,32 @@ export class CirakAdapter implements WorkerAdapter {
       join(workdir, '.claude', 'settings.local.json'),
     ]);
     const enabledPlugins: Record<string, boolean> = {};
-    for (const id of [...enabled, ...DISABLED_BUILTIN_PLUGINS]) {
-      if (this.plugins.includes(id)) continue;
+    // İzinli paketler de taranmamış ya da değişmişse kapatılır (fail-closed, #109). Yerleşik
+    // eklentiler kurulu listede yer almaz; yalnız listede OLMAYAN `@builtin` kimlikleri muaftır.
+    // OS sandbox'ı garantili değilse hızlı özete güvenilmez, tam içerik özeti karşılaştırılır.
+    const allowed = new Set(this.plugins);
+    const disabled: string[] = [];
+    if (this.bundleGate && allowed.size) {
+      const installed = new Map(installedClaudeBundles(configDir).map((b) => [b.id, b]));
+      const full = !this.osSandboxActive();
+      for (const id of [...allowed]) {
+        const b = installed.get(id);
+        if (!b && id.endsWith('@builtin')) continue;
+        // Hiçbir ayarda açık olmayan kimlik yüklenmez: özet hesaplanmadan kapatılır.
+        if (!enabled.includes(id)) {
+          allowed.delete(id);
+          disabled.push(id);
+          continue;
+        }
+        if (!b || bundleStatus(b, undefined, full) !== 'ok') {
+          allowed.delete(id);
+          disabled.push(id);
+        }
+      }
+    }
+    this.lastDisabledBundles = disabled.filter((id) => enabled.includes(id));
+    for (const id of [...enabled, ...DISABLED_BUILTIN_PLUGINS, ...disabled]) {
+      if (allowed.has(id)) continue;
       enabledPlugins[id] = false;
     }
     const sandbox = this.sandboxSettings();

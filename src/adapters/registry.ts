@@ -18,7 +18,8 @@ export type AdapterRegistry = ReadonlyMap<string, WorkerAdapter>;
  * yalnızca açıkça yapılandırılınca kaydedilir.
  */
 export function defaultAdapters(
-  config?: Pick<AnaforConfig, 'workers'> & Partial<Pick<AnaforConfig, 'test_command'>>,
+  config?: Pick<AnaforConfig, 'workers'> &
+    Partial<Pick<AnaforConfig, 'test_command' | 'extensions'>>,
 ): AdapterRegistry {
   const w = config?.workers ?? {};
   const cirak = { ...w['claude-lite'], ...w.cirak };
@@ -42,6 +43,7 @@ export function defaultAdapters(
         userConfig: cirak.user_config,
         plugins: cirak.plugins,
         ...(cirak.os_sandbox ? { osSandbox: cirak.os_sandbox } : {}),
+        bundleGate: config?.extensions?.bundles !== 'off',
       }),
     ),
     new GeminiAdapter(

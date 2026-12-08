@@ -1,3 +1,4 @@
+import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { DEFAULT_CONFIG, loadConfig } from '../core/config.js';
 import { findAnaforRoot } from '../core/project-root.js';
@@ -20,11 +21,13 @@ export { workerGuardRelevant } from './worker-guard-filter.js';
 
 /** İşçinin değiştiremeyeceği Anafor durum dosyaları (yetki, grant, ayar, depo, denetim). */
 const ANAFOR_STATE_PATH =
-  /\.anafor[\\/]+(?:policy\.json|grants\b|permissions\b|config\.json|brain\.json|state\.db|audit\b|protected-baseline\.json)/i;
+  /\.anafor[\\/]+(?:policy\.json|grants\b|permissions\b|config\.json|brain\.json|state\.db|audit\b|protected-baseline\.json|extensions\.json)/i;
+/** Claude Code eklenti dizini (#109): kayıtlı paketlerin içeriği işçiden korunur. */
+const PLUGIN_DIR_PATH = /\.claude[\\/]+plugins(?:[\\/]|$)/i;
 /** Yetki veren Anafor komutları: yalnız kullanıcının kendi terminalinde çalışır. */
 // Yetki ve ayar dosyalarını Anafor üzerinden değiştiren komutlar (#110): işçi çalıştıramaz.
 const ANAFOR_GRANT_CMD =
-  /(?:\banafor(?:\.cmd|\.exe)?|\bmain\.js)\s+(?:grant|protect|permissions\s+grant|roles\s+set|capacity|migrate|setup|init)\b/i;
+  /(?:\banafor(?:\.cmd|\.exe)?|\bmain\.js)\s+(?:grant|protect|permissions\s+grant|roles\s+set|capacity|migrate|setup|init|ext\s+(?:add|adopt|adopt-bundle|add-mcp|remove))\b/i;
 
 const inside = (base: string, abs: string): boolean => {
   const r = relative(base, abs);
@@ -58,12 +61,23 @@ export function decideWorker(
         (inside(join(ctx.root, '.anafor'), abs) && !inside(ctx.workdir, abs))
       )
         return { action: 'deny', reason: t.anaforState };
+      // Kullanıcı Anafor dizini (eklenti kaydı) ve Claude Code eklenti dizini (#109).
+      const env = ctx.env ?? process.env;
+      const home = ctx.home ?? homedir();
+      if (
+        inside(env.ANAFOR_HOME ?? join(home, '.anafor'), abs) ||
+        inside(join(env.CLAUDE_CONFIG_DIR ?? join(home, '.claude'), 'plugins'), abs)
+      )
+        return { action: 'deny', reason: t.anaforState };
     }
   }
   if (SHELL_TOOLS.has(tool)) {
     const cmd = String(ti.command ?? '');
     // Okuma serbest; durum dosyasını anan ve dosya değiştiren komut ya da yetki komutu engellenir.
-    if (ANAFOR_GRANT_CMD.test(cmd) || (ANAFOR_STATE_PATH.test(cmd) && classifyShell(cmd) !== null))
+    if (
+      ANAFOR_GRANT_CMD.test(cmd) ||
+      ((ANAFOR_STATE_PATH.test(cmd) || PLUGIN_DIR_PATH.test(cmd)) && classifyShell(cmd) !== null)
+    )
       return { action: 'deny', reason: t.anaforState };
   }
 

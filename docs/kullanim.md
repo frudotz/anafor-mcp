@@ -423,6 +423,14 @@ anafor ext list
 
 Dosyalar sonradan değişirse eklenti yeniden taranmadan çalışmaz. MCP sunucularında `.mcp.json`'daki komut kayıttakinden farklıysa sunucu yine engellenir.
 
+**Eklenti paketleri (#109).** Claude Code marketplace eklentileri skill, ajan, hook ve MCP sunucusu taşır. `anafor ext adopt-bundle <ad@marketplace>` kurulu paketi yerinde tarar ve geçerse kullanıcı kaydına `kind: bundle` olarak yazar (içerik özeti, hızlı özet, sürüm, bileşen sayımı). Tarama sırasında içerik değişirse kayıt yapılmaz.
+
+- **İşçi (cirak):** `workers.cirak.plugins` ile açık bırakılan paket yalnız kayıtlı ve değişmemişse açılır; taranmamış ya da değişmiş paket o oturumda kapatılır ve iş olaylarına uyarı yazılır (fail-closed). Codex işçisi yalıtılmış modda eklentileri zaten kapatır.
+- **Kullanıcı oturumu:** müdahale edilmez. `anafor ext check` tüm paketlerin durumunu, oturum başı ve `anafor doctor` yalnız işçide açık bırakılan paketleri raporlar.
+- **Denetim:** paket kimliğinin tüm kurulumları (kullanıcı ve proje kapsamı) kayıtlı ve değişmemiş olmalı; kurulum yolu Claude Code eklenti dizininde olmalı. Özet `node_modules` ve `.venv` dahil her şeyi kapsar (yalnız `.git` hariç). Her işte hızlı özet (yol, boyut, değişiklik zamanı) karşılaştırılır, tutmazsa tam içerik özeti hesaplanır. Hızlı özet değişiklik zamanını koruyan bir değişikliği görmez; bu yüzden cirak OS sandbox'ı garantili değilken dağıtım tam özet kullanır. `anafor ext check --deep` da tam özet karşılaştırır. SkillSpector `node_modules` ve `.venv` dizinlerinin içeriğini taramaz (bağımlılık listelerini inceler); bu dizinler yalnız özetle sabitlenir ve `adopt-bundle` bunu uyarı olarak bildirir.
+- **İşçi koruması:** işçi `anafor ext add|adopt|adopt-bundle|add-mcp|remove` komutlarını çalıştıramaz, `~/.anafor/` ve Claude Code eklenti dizinine yazamaz. OS sandbox'ı olmayan bir işçiye karşı bu korumanın sınırı [korunan durumdaki](#korunan-durum-yetki-dosyaları) sınırla aynıdır.
+- **Kapatma:** `extensions.bundles: "off"` paket kapısını kapatır. Claude Code yerleşik (`@builtin`) eklentileri kapsam dışıdır.
+
 **Zorlama** PreToolUse hook'uyla yapılır ve yönetici modundan bağımsızdır. Ayar: `extensions.enforce`; değerleri `block` (varsayılan), `warn` ve `off`.
 - Kayıtsız ya da değişmiş bir yerel skill'i (`.claude/skills`, `~/.claude/skills`) çağıran `Skill` aracı engellenir.
 - Proje `.mcp.json`'ındaki kayıtsız bir sunucunun araçları engellenir.

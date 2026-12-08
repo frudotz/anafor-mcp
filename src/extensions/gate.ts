@@ -1,3 +1,4 @@
+import { bundleFields, hasVendored, installedClaudeBundles } from './bundles.js';
 import { spawnSync } from 'node:child_process';
 import {
   cpSync,
@@ -134,7 +135,7 @@ function scanWith(o: GateOptions, path: string): ScanResult {
 
 function entryFrom(
   name: string,
-  kind: 'skill' | 'mcp',
+  kind: 'skill' | 'mcp' | 'bundle',
   scope: ExtensionScope,
   source: string,
   sha256: string,
@@ -209,6 +210,78 @@ export function addSkill(
   } finally {
     fetched.cleanup();
   }
+}
+
+/**
+ * Kurulu bir eklenti paketini (#109) yerinde tarar ve geçerse kullanıcı kaydına yazar. Özet
+ * taramadan önce ve sonra alınır; tarama sırasında içerik değiştiyse kayıt yapılmaz.
+ */
+export function adoptBundle(id: string, o: GateOptions & { configDir?: string }): GateOutcome {
+  const b = installedClaudeBundles(o.configDir).find((x) => x.id === id);
+  if (!b) return { status: 'error', name: id, reason: m().gate.bundleMissing(id) };
+  let before: ReturnType<typeof bundleFields>;
+  try {
+    before = bundleFields(b);
+  } catch (e) {
+    return { status: 'error', name: id, reason: (e as Error).message };
+  }
+  // Her kurulum ayrı taranır; ilk izin vermeyen sonuç karar verir.
+  // Kayıt en kötü taramayı taşır (riskli kabul, temiz bir sonraki taramayla silinmez).
+  let scan: ScanResult = scanWith(o, b.installs[0]!.path);
+  let d = decideGate(scan, !!o.acceptRisk);
+  for (const inst of b.installs.slice(1)) {
+    if (d.action !== 'allow') break;
+    const s2 = scanWith(o, inst.path);
+    const d2 = decideGate(s2, !!o.acceptRisk);
+    const worse =
+      d2.action !== 'allow' ||
+      (d2.decision === 'accepted-risk' && d.decision !== 'accepted-risk') ||
+      (s2.ok && scan.ok && s2.score > scan.score && d2.decision === d.decision);
+    if (worse) {
+      scan = s2;
+      d = d2;
+    }
+  }
+  if (d.action !== 'allow')
+    return {
+      status: d.action === 'block' ? 'blocked' : 'needs-ack',
+      name: id,
+      reason: d.reason,
+      scan,
+    };
+  let after: ReturnType<typeof bundleFields> | null = null;
+  try {
+    after = bundleFields(b);
+  } catch {
+    after = null;
+  }
+  if (!after || after.sha256 !== before.sha256)
+    return { status: 'error', name: id, reason: m().gate.bundleChanged(id), scan };
+  upsertEntry(
+    '',
+    {
+      ...entryFrom(
+        id,
+        'bundle',
+        'user',
+        b.installs.map((i) => i.path).join(', '),
+        before.sha256,
+        scan as never,
+        d.decision,
+      ),
+      ...before,
+    },
+    o.env,
+  );
+  // SkillSpector vendored dizinlerin (node_modules, .venv) içeriğini taramaz; özet onları sabitler.
+  const vendored = b.installs.some((i) => hasVendored(i.path));
+  return {
+    status: 'installed',
+    name: id,
+    reason: vendored ? `${d.reason}; ${m().gate.bundleVendored}` : d.reason,
+    scan,
+    dest: b.installs.map((i) => i.path).join(', '),
+  };
 }
 
 /** Zaten kurulu bir skill'i yerinde tarar ve geçerse kaydeder. */

@@ -1,3 +1,4 @@
+import { workerBundleIds } from '../extensions/bundles.js';
 import { loadConfig, resolveProjectRoot } from '../core/config.js';
 import { ACTIVE_JOB_STATES } from '../core/states.js';
 import { Store } from '../store/store.js';
@@ -52,7 +53,9 @@ export function runSessionStart(
     for (const j of review.slice(0, 5)) lines.push(t.awaitingReview(j.id, j.worker, j.role));
     if (config.extensions.enforce !== 'off') {
       try {
-        const bad = checkExtensions(root).filter((e) => e.status !== 'ok');
+        const bad = checkExtensions(root, {
+          bundles: config.extensions.bundles === 'off' ? [] : workerBundleIds(config),
+        }).filter((e) => e.status !== 'ok');
         if (bad.length) {
           const list = bad
             .slice(0, 5)

@@ -410,6 +410,14 @@ anafor ext list
 
 If the files change later, the extension will not run until it is rescanned. For MCP servers, if the command in `.mcp.json` differs from the recorded one, the server is still blocked.
 
+**Plugin bundles (#109).** Claude Code marketplace plugins carry skills, agents, hooks and MCP servers. `anafor ext adopt-bundle <name@marketplace>` scans an installed bundle in place and, if it passes, records it in the user registry as `kind: bundle` (content digest, quick digest, version, component counts). If the content changes during the scan, nothing is recorded.
+
+- **Worker (cirak):** a bundle kept enabled with `workers.cirak.plugins` is only loaded if it is registered and unchanged; an unscanned or changed bundle is disabled for that session and a warning is added to the job events (fail-closed). The Codex worker already disables plugins in isolate mode.
+- **User session:** left untouched. `anafor ext check` reports every bundle; session start and `anafor doctor` report only bundles kept enabled for workers.
+- **Checking:** every install of a bundle id (user and project scope) must be registered and unchanged, and its install path must be inside the Claude Code plugin directory. The digest covers everything, including `node_modules` and `.venv` (only `.git` is skipped). Each job compares a quick digest (path, size, modification time); if it differs, the full content digest is computed. The quick digest misses a change that keeps the modification time, so while the cirak OS sandbox is not guaranteed, dispatch uses the full digest. `anafor ext check --deep` also compares the full digest. SkillSpector does not scan the content of `node_modules` and `.venv` (it inspects the dependency lists); those folders are only pinned by the digest, and `adopt-bundle` reports this as a warning.
+- **Worker guard:** a worker cannot run `anafor ext add|adopt|adopt-bundle|add-mcp|remove` and cannot write to `~/.anafor/` or the Claude Code plugin directory. Against a worker without an OS sandbox, this protection has the same limit as the [protected state](#protected-state-authorization-files).
+- **Off switch:** `extensions.bundles: "off"` turns the bundle gate off. Claude Code built-in (`@builtin`) plugins are out of scope.
+
 **Enforcement** is done by the PreToolUse hook and is independent of the manager mode. Setting: `extensions.enforce`; values `block` (default), `warn` and `off`.
 - The `Skill` tool invoking an unregistered or modified local skill (`.claude/skills`, `~/.claude/skills`) is blocked.
 - Tools of an unregistered server in the project's `.mcp.json` are blocked.

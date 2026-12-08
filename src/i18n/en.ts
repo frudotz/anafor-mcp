@@ -423,15 +423,17 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
     needsAck: 'approval required',
     error: 'error',
     help: `usage:
-  anafor ext check                        scan and registration status of installed skills/MCP servers
+  anafor ext check [--deep]               scan and registration status of installed skills, MCP servers and plugin bundles
   anafor ext list                         registered extensions
   anafor ext add <dir|git-url> [--path sub/dir] [--name name] [--user] [--accept-risk]
                                           scan a skill with SkillSpector, install it if it passes
   anafor ext add-mcp <name> --source <dir|git-url> [--accept-risk] -- <command> [arg…]
                                           scan an MCP server's source, add it to .mcp.json if it passes
+  anafor ext adopt-bundle <name@marketplace> [--accept-risk]
+                                          scan an installed Claude Code plugin bundle and register it
   anafor ext adopt <name> [--user] [--accept-risk]
                                           scan an already installed skill in place and register it
-  anafor ext remove <name> [--user] [--mcp] delete the registration (files untouched)
+  anafor ext remove <name> [--user] [--mcp|--bundle] delete the registration (files untouched)
 Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-risk (user approval).`,
     noneInstalled: 'No local skills or project MCP servers installed.',
     blockedCount: (n: number) =>
@@ -443,6 +445,14 @@ Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-ri
   },
 
   gate: {
+    bundleVendored:
+      'the bundle contains node_modules/.venv: SkillSpector does not scan their content, the digest only pins it',
+    bundleMissing: (id: string) =>
+      `Installed plugin bundle not found: ${id} (Claude Code plugins/installed_plugins.json).`,
+    bundleChanged: (id: string) =>
+      `Bundle changed during the scan, not registered: ${id}. Try again.`,
+    bundleDisabled: (ids: string) =>
+      `Plugin bundles disabled in the worker (unscanned or changed): ${ids}. The user can scan and register them with \`anafor ext adopt-bundle <name>\`.`,
     scanFailed: (e: string) => `scan failed (fail-closed): ${e}`,
     label: (score: number, severity: string, rec: string) => `score ${score} ${severity} ${rec}`,
     blocked: (label: string) => `${label}: cannot be installed`,
@@ -524,7 +534,7 @@ Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-ri
     awaitingReview: (id: string, worker: string, role: string) =>
       `- awaiting review: ${id} (${worker}, ${role})`,
     extBlocked: (n: number, list: string) =>
-      `⚠ Extension gate: ${n} skill/MCP unscanned or changed (${list}); calls are blocked. User: anafor ext check`,
+      `⚠ Extension gate: ${n} skill/MCP/plugin bundle unscanned or changed (${list}); skills and MCP calls are blocked, bundles stay off in workers. User: anafor ext check`,
   },
 
   setupLib: {

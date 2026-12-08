@@ -1,5 +1,5 @@
 import { loadConfig } from '../core/config.js';
-import { addMcp, addSkill, adoptSkill, type GateOutcome } from '../extensions/gate.js';
+import { addMcp, addSkill, adoptBundle, adoptSkill, type GateOutcome } from '../extensions/gate.js';
 import { checkExtensions, readRegistry, removeEntry } from '../extensions/registry.js';
 import { findSkillspector, type ScanResult } from '../extensions/skillspector.js';
 import { m } from '../i18n/index.js';
@@ -47,11 +47,11 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
   const scope = has('user') ? ('user' as const) : ('project' as const);
 
   if (sub === 'check') {
-    const all = checkExtensions(root);
+    const all = checkExtensions(root, { bundles: 'all', deep: has('deep') });
     if (!all.length) return { lines: [m().ext.noneInstalled], code: 0 };
     const lines = all.map(
       (e) =>
-        `${e.status === 'ok' ? '✔' : '⚠'} ${e.kind.padEnd(5)} ${e.scope.padEnd(7)} ${e.name.padEnd(24)} ${e.status}`,
+        `${e.status === 'ok' ? '✔' : '⚠'} ${e.kind.padEnd(6)} ${e.scope.padEnd(7)} ${e.name.padEnd(24)} ${e.status}`,
     );
     const bad = all.filter((e) => e.status !== 'ok');
     if (bad.length) lines.push('', m().ext.blockedCount(bad.length));
@@ -71,10 +71,11 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
   if (sub === 'remove') {
     const name = rest.find((a) => !a.startsWith('--'));
     if (!name) return { lines: [help()], code: 2 };
-    const ok = removeEntry(root, scope, has('mcp') ? 'mcp' : 'skill', name);
+    const kind = has('mcp') ? 'mcp' : has('bundle') ? 'bundle' : 'skill';
+    const ok = removeEntry(root, kind === 'bundle' ? 'user' : scope, kind, name);
     return { lines: [ok ? m().ext.removed(name) : m().ext.notFound(name)], code: ok ? 0 : 1 };
   }
-  if (sub === 'add' || sub === 'adopt' || sub === 'add-mcp') {
+  if (sub === 'add' || sub === 'adopt' || sub === 'add-mcp' || sub === 'adopt-bundle') {
     const bin = findSkillspector(loadConfig(root).extensions.skillspector_bin);
     if (!bin) return { lines: [kurulum()], code: 2 };
     const acceptRisk = has('accept-risk');
@@ -93,6 +94,10 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
         ...(subpath ? { subpath } : {}),
         ...(name ? { name } : {}),
       });
+    } else if (sub === 'adopt-bundle') {
+      const id = rest.find((a) => !a.startsWith('--'));
+      if (!id) return { lines: [help()], code: 2 };
+      out = adoptBundle(id, { bin, acceptRisk });
     } else if (sub === 'adopt') {
       const name = rest.find((a) => !a.startsWith('--'));
       if (!name) return { lines: [help()], code: 2 };
