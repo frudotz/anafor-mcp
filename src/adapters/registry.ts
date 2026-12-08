@@ -32,6 +32,7 @@ export function defaultAdapters(
         maxConcurrency: w.codex?.max_concurrency,
         windowsSandbox: w.codex?.windows_sandbox,
         userConfig: w.codex?.user_config,
+        explicitApproval: w.codex?.explicit_approval,
       }),
     ),
     new CirakAdapter(

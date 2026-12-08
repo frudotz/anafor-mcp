@@ -187,6 +187,13 @@ Uzun işleri beklemek için Claude Code'da Bash `run_in_background` kullanarak `
 | Temizle | `workspace_cleanup` |
 | Durum | `/anafor:status` |
 
+### Codex onay politikası
+
+Anafor her Codex işine `-c approval_policy="never"` verir (#110 A1). Headless `codex exec` onay soramaz ve varsayılanı zaten budur; açıkça verilmesi, `user_config: inherit` ile kullanıcının `on-request` gibi bir ayarının işlerde sessiz retlere yol açmasını önler. Sandbox sınırını gevşetmez: komutlar yine sandbox içinde çalışır, sandbox'ın engellediği işlem yine reddedilir. `--dangerously-bypass-approvals-and-sandbox` kullanılmaz.
+
+- **Geri alma:** `workers.codex.explicit_approval: false`; o zaman kullanıcı ayarındaki onay politikası geçerli olur.
+- **Kayıt:** `runtime_config` olayında `approval=never` ya da `approval=user`; `anafor metrics --by config` ikisini ayırır.
+
 ### İşe özgü ağ izni
 
 Yönetici, ağ gerektiren bir iş için `job_dispatch` çağrısına `network: true` ekler (#105). Karar her iş için, iş çalışırken `network` olayına yazılır: `enabled` ya da `requested-not-applied`. Devir, düzeltme ve otomatik devam işleri isteği devralır; karar o işin işçisine ve çalışma alanına göre yeniden verilir ve kaydedilir. İş emrindeki ağ kuralı yalnız ağ gerçekten açıksa eklenir.

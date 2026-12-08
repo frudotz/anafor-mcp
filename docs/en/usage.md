@@ -185,6 +185,13 @@ For long waits, start `anafor job wait <id>` with Claude Code Bash `run_in_backg
 | Clean up | `workspace_cleanup` |
 | Status | `/anafor:status` |
 
+### Codex approval policy
+
+Anafor passes `-c approval_policy="never"` to every Codex job (#110 A1). Headless `codex exec` cannot ask for approval and this is already its default; passing it explicitly stops a user setting such as `on-request` under `user_config: inherit` from causing silent denials in jobs. It does not loosen the sandbox: commands still run inside it, and an operation the sandbox blocks is still denied. `--dangerously-bypass-approvals-and-sandbox` is never used.
+
+- **Rollback:** `workers.codex.explicit_approval: false`; the approval policy from the user config then applies.
+- **Record:** `approval=never` or `approval=user` in the `runtime_config` event; `anafor metrics --by config` separates them.
+
 ### Per-job network access
 
 For a job that needs network, the manager adds `network: true` to the `job_dispatch` call (#105). The decision is written for every job, while it runs, to its `network` event: `enabled` or `requested-not-applied`. Failover, correction and auto-continue jobs inherit the request; the decision is made again for that job's worker and workspace and recorded. The network rule is added to the job order only when network is actually on.

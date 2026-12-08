@@ -101,6 +101,11 @@ export interface WorkerSettings {
   windows_sandbox?: 'elevated' | 'unelevated';
   /** Personal CLI config isolation. */
   user_config?: 'isolate' | 'inherit';
+  /**
+   * Codex (#110 A1): `approval_policy="never"` her işte açıkça verilir (varsayılan `true`). `false`
+   * geri alma anahtarıdır; o zaman `user_config: inherit` ile kullanıcının onay politikası geçerli olur.
+   */
+  explicit_approval?: boolean;
   /** cirak, `isolate` modu: işçide açık kalacak kullanıcı eklentileri (`ad@marketplace`; varsayılan yok). */
   plugins?: string[];
   /** cirak: işletim sistemi sandbox'ı (#110): `auto` (varsayılan; macOS/Linux), `required`, `off`. */

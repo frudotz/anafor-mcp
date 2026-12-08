@@ -319,6 +319,8 @@ export interface CodexAdapterOptions {
   /** Yalnızca Windows: Codex `windows.sandbox` ayarını Anafor işleri için ezer. */
   windowsSandbox?: CodexWindowsSandbox;
   userConfig?: 'isolate' | 'inherit';
+  /** `approval_policy="never"` açıkça verilir (#110 A1; varsayılan true). */
+  explicitApproval?: boolean;
   /** Test için ev dizini ezmesi (kullanıcı skill'leri `~/.agents/skills`). */
   homeDir?: string;
   /** Test için platform ezmesi. */
@@ -367,6 +369,7 @@ function firstJsonObject(text: string): string | null {
 export class CodexAdapter implements WorkerAdapter {
   readonly id = 'codex';
   private readonly bin: string;
+  private readonly explicitApproval: boolean;
   private readonly maxConcurrency: number;
   private readonly windowsSandbox: CodexWindowsSandbox | undefined;
   private readonly platform: NodeJS.Platform;
@@ -380,6 +383,7 @@ export class CodexAdapter implements WorkerAdapter {
     this.windowsSandbox = opts.windowsSandbox;
     this.platform = opts.platform ?? process.platform;
     this.userConfig = opts.userConfig ?? 'isolate';
+    this.explicitApproval = opts.explicitApproval !== false;
     this.homeDir = opts.homeDir ?? homedir();
     this.probeRunner =
       opts.probeRunner ??
@@ -485,6 +489,7 @@ export class CodexAdapter implements WorkerAdapter {
           ? (this.windowsSandbox ?? cfg.windowsSandbox ?? 'default')
           : 'n/a',
       user_config: this.userConfig,
+      approval: this.explicitApproval ? 'never' : 'user',
     };
   }
 
@@ -563,10 +568,20 @@ export class CodexAdapter implements WorkerAdapter {
       ...this.sandboxArgs(),
       ...this.tuningArgs(job),
       ...this.networkArgs(job),
+      ...this.approvalArgs(),
       ...(job.model ? ['-m', job.model] : []),
       '-',
     ];
     return args;
+  }
+
+  /**
+   * Onay politikası (#110 A1): headless `exec` onay soramaz. Varsayılan zaten "never"dır; açıkça
+   * verilmesi, `user_config: inherit` ile kullanıcının `on-request` gibi bir ayarının sessiz
+   * retlere yol açmasını önler. Sandbox sınırını gevşetmez: komutlar yine sandbox içinde çalışır.
+   */
+  approvalArgs(): string[] {
+    return this.explicitApproval ? ['-c', 'approval_policy="never"'] : [];
   }
 
   /**
@@ -602,6 +617,7 @@ export class CodexAdapter implements WorkerAdapter {
       ...this.sandboxArgs(),
       ...this.tuningArgs(job),
       ...this.networkArgs(job),
+      ...this.approvalArgs(),
       ...(job.model ? ['-m', job.model] : []),
       '-',
     ];
