@@ -205,6 +205,17 @@ function parseTomlString(source: string): string | null {
   return single?.[1] ?? null;
 }
 
+/** Başlangıç dizininden yukarı doğru `.git` içeren ilk dizin. */
+function nearestGitRoot(start: string): string | null {
+  let dir = resolve(start);
+  for (;;) {
+    if (existsSync(join(dir, '.git'))) return dir;
+    const parent = resolve(dir, '..');
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
 /**
  * Kullanıcı düzeyi Codex skill dosyaları (#112): `~/.agents/skills/<ad>/SKILL.md` ve
  * `$CODEX_HOME/skills/<ad>/SKILL.md` (yerleşik `.system` hariç). Okunamayan dizin atlanır.
@@ -214,10 +225,9 @@ export function codexUserSkillFiles(
   home: string = homedir(),
   workdir?: string,
 ): string[] {
-  // Ev dizini bir git deposuysa (ör. dotfiles) ve iş onun içinde çalışıyorsa `~/.agents/skills`
-  // projenin skill dizinidir (Codex depo köküne kadar tarar): kapatılmaz.
-  const rel = workdir ? relative(resolve(home), resolve(workdir)) : '..';
-  const homeIsProject = !rel.startsWith('..') && !isAbsolute(rel) && existsSync(join(home, '.git'));
+  // İşin en yakın depo kökü ev dizininin kendisiyse (ör. dotfiles) `~/.agents/skills` projenin
+  // skill dizinidir (Codex depo köküne kadar tarar): kapatılmaz.
+  const homeIsProject = workdir ? nearestGitRoot(workdir) === resolve(home) : false;
   const dirs = [
     ...(homeIsProject ? [] : [join(home, '.agents', 'skills')]),
     join(env.CODEX_HOME || join(home, '.codex'), 'skills'),

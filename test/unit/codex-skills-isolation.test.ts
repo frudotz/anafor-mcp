@@ -133,6 +133,14 @@ describe('Codex skill yalıtımı', () => {
       ),
     ).toBe(true);
     mkdirSync(join(home, '.git'));
+    // Arada kendi deposu olan bir proje varsa ~/.agents/skills kullanıcı düzeyidir, kapatılır.
+    const nested = join(home, 'code', 'app');
+    mkdirSync(join(nested, '.git'), { recursive: true });
+    expect(
+      codexUserSkillFiles({ CODEX_HOME: codexHome }, home, nested).some((f) =>
+        f.includes('/.agents/skills/'),
+      ),
+    ).toBe(true);
     const files = codexUserSkillFiles({ CODEX_HOME: codexHome }, home, work);
     expect(files.some((f) => f.includes('/.agents/skills/'))).toBe(false);
     expect(files.some((f) => f.includes('my-skill'))).toBe(true);
