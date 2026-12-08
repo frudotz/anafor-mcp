@@ -87,6 +87,10 @@ const INLINE_FLAGS = new Set([
   '--import',
   '--loader',
   '--experimental-loader',
+  // Ortam dosyası NODE_OPTIONS gibi değişkenlerle kod yükleyebilir (#133 L2).
+  '--env-file',
+  '--env-file-if-exists',
+  '-X',
 ]);
 /** Çalışma anında paket indiren/çalıştıran araçlar: içerik özete girmez. */
 const RUNNERS = new Set([
@@ -229,6 +233,10 @@ export function treeDigest(dir: string, forbidden: string[] = []): string {
   };
   const walk = (d: string, relBase: string) => {
     const real = realpathSync(d);
+    // Projenin atasını gösteren bağ: proje dosyaları özetlenmez, reddedilir (#133 L4).
+    for (const f of forbidden)
+      if (inside(real, f))
+        throw new Error(`bağ hedefi projeyi kapsıyor: ${relBase || '.'} → ${real}`);
     if (visited.has(real)) {
       h.update(`C ${relBase}\0`); // döngü
       return;
@@ -261,11 +269,24 @@ export function resolveExecutable(
     const p = resolve(base, cmd);
     return isFile(p) ? realpathSync(p) : null;
   }
+  // Windows'ta ortam anahtarları büyük/küçük harf duyarsız (#133 L1); yalnız doğrudan
+  // başlatılabilen uzantılar (.JS/.VBS gibi betik ilişkilendirmeleri değil).
+  const get = (k: string) =>
+    env[k] ??
+    (process.platform === 'win32'
+      ? Object.entries(env).find(([key]) => key.toUpperCase() === k)?.[1]
+      : undefined);
   const exts =
     process.platform === 'win32'
-      ? ['', ...(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((e) => e.toLowerCase())]
+      ? [
+          '',
+          ...(get('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD')
+            .split(';')
+            .map((e) => e.toLowerCase())
+            .filter((e) => ['.com', '.exe', '.bat', '.cmd'].includes(e)),
+        ]
       : [''];
-  for (const dir of (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean))
+  for (const dir of (get('PATH') ?? '').split(delimiter).filter(Boolean))
     for (const ext of exts) {
       const p = join(dir, cmd + ext);
       if (isFile(p)) return realpathSync(p);
@@ -294,7 +315,12 @@ function measure(command: string[], sourceDir: string, root: string, env?: NodeJ
   if (!exe) throw new Error(`çalıştırılabilir dosya bulunamadı: ${command[0]}`);
   if (inside(root, exe)) throw new Error(`çalıştırılabilir dosya proje içinde: ${exe}`);
   const files: Record<string, string> = {};
-  for (const a of command.slice(1)) {
+  // `--flag=yol` biçimindeki değerler de dosya argümanı sayılır (#133 L2).
+  const values = command
+    .slice(1)
+    .map((a) => (a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a))
+    .filter(Boolean);
+  for (const a of values) {
     const p = resolve(sourceDir, a);
     if (!existsSync(p)) continue;
     const real = realpathSync(p);
@@ -323,7 +349,15 @@ function commandProblem(
     .replace(/\.(exe|cmd|bat|com|ps1)$/, '');
   if (RUNNERS.has(head))
     return `paket çalıştırıcı (${head}) güvenilir kayda uygun değil: çalışma anında indirilen kod özete girmez`;
-  const flag = command.slice(1).find((a) => INLINE_FLAGS.has(a.split('=')[0]!.toLowerCase()));
+  // Birleşik kısa bayraklar (`-Ic`, `-pe`) da yakalanır (#133 L2).
+  const flag = command
+    .slice(1)
+    .find(
+      (a) =>
+        INLINE_FLAGS.has(a.split('=')[0]!) ||
+        INLINE_FLAGS.has(a.split('=')[0]!.toLowerCase()) ||
+        /^-(?=[A-Za-z]{2,4}$)[A-Za-z]*[cempr]/.test(a.split('=')[0]!),
+    );
   if (flag) return `satır içi kod ya da modül bayrağı (${flag}) güvenilir kayda uygun değil`;
   const exe = resolveExecutable(command[0]!, sourceDir, env);
   const script = command

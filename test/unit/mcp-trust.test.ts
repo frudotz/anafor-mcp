@@ -6,6 +6,7 @@ import { CodexAdapter } from '../../src/adapters/codex.js';
 import { runExt } from '../../src/cli/ext-cmd.js';
 import {
   readTrust,
+  resolveExecutable,
   treeDigest,
   trustedGrants,
   trustServer,
@@ -329,5 +330,59 @@ describe('inceleme bulguları (#133)', () => {
     expect(deny('Write', { file_path: join(home, 'mcp-trust.json'), content: '{}' })).toBe('deny');
     expect(deny('Bash', { command: 'anafor ext trust probe --yes -- node s.js' })).toBe('deny');
     expect(deny('Bash', { command: 'anafor ext untrust probe' })).toBe('deny');
+  });
+});
+
+describe('düşük seviye bulgular (#133 takip)', () => {
+  let t: ReturnType<typeof tempDir>;
+  let env: NodeJS.ProcessEnv;
+  let project: string;
+  let src: string;
+  let exe: string;
+  beforeEach(() => {
+    t = tempDir();
+    env = { ...process.env, ANAFOR_HOME: join(t.dir, 'home') };
+    project = join(t.dir, 'project');
+    src = join(t.dir, 'servers', 'probe');
+    mkdirSync(project, { recursive: true });
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(src, 'server.js'), 'console.log(1)');
+    writeFileSync(join(project, '.env'), 'NODE_OPTIONS=--require ./x.js');
+    exe = join(t.dir, 'bin', 'runner.cmd');
+    mkdirSync(join(t.dir, 'bin'));
+    writeFileSync(exe, 'echo run');
+  });
+  afterEach(() => t.cleanup());
+  const trust = (o: Record<string, unknown> = {}) =>
+    trustServer({
+      root: project,
+      name: 'probe',
+      command: [exe, 'server.js'],
+      sourceDir: src,
+      tools: ['ping'],
+      scanner: () => SAFE,
+      env,
+      ...o,
+    });
+
+  it('L2: --flag=yol değeri proje içindeyse ret; ortam dosyası ve birleşik bayraklar ret', () => {
+    expect(() =>
+      trust({ command: [exe, `--config=${join(project, '.env')}`, 'server.js'] }),
+    ).toThrow(/proje içinde/);
+    expect(() => trust({ command: [exe, '--env-file=x.env', 'server.js'] })).toThrow(/satır içi/);
+    expect(() => trust({ command: [exe, '-Ic', 'print(1)', 'server.js'] })).toThrow(/satır içi/);
+    expect(() => trust({ command: [exe, '-X', 'dev', 'server.js'] })).toThrow(/satır içi/);
+    // Sıradan uzun tek tireli seçenekler etkilenmez.
+    expect(trust({ command: [exe, '-verbose', 'server.js'] }).name).toBe('probe');
+  });
+
+  it('L4: projenin atasını gösteren bağ reddedilir (proje dosyaları özetlenmez)', () => {
+    symlinkSync(t.dir, join(src, 'up'), 'junction');
+    expect(() => trust()).toThrow(/projeyi kapsıyor/);
+  });
+
+  it.runIf(process.platform === 'win32')('L1: PATH anahtarı büyük/küçük harf duyarsız', () => {
+    const lower: NodeJS.ProcessEnv = { ANAFOR_HOME: env.ANAFOR_HOME, path: join(t.dir, 'bin') };
+    expect(resolveExecutable('runner', src, lower)).toBe(realpathSync(exe));
   });
 });
