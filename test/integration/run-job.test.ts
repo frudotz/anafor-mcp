@@ -111,6 +111,10 @@ describe('runJob (sahte işçi)', () => {
     expect(existsSync(join(dir, 'result.json'))).toBe(true);
     expect(store.getSession(job.taskId, 'implementation', 'fake')).toBe(done.sessionRef);
     expect(store.listEvents(job.id).map((e) => e.type)).toContain('file_change');
+    // Ölçüm boyutları (#110, #122): kohort ve çalışma yapılandırması olayları.
+    const evs = store.listEvents(job.id);
+    expect(evs[0]!.type).toBe('runtime');
+    expect(evs.find((e) => e.type === 'runtime_config')?.summary).toMatch(/^sandbox=\w+/);
     expect(store.getTask(job.taskId)?.state).toBe('in_review');
   });
 
@@ -264,7 +268,7 @@ describe('runJob (sahte işçi)', () => {
           ctx,
         ),
     };
-    const registry: AdapterRegistry = new Map([
+    const registry: AdapterRegistry = new Map<string, WorkerAdapter>([
       ['fake', base],
       ['other', other],
     ]);
@@ -300,7 +304,7 @@ describe('runJob (sahte işçi)', () => {
           ctx,
         ),
     };
-    const registry: AdapterRegistry = new Map([
+    const registry: AdapterRegistry = new Map<string, WorkerAdapter>([
       ['fake', base],
       ['other', other],
     ]);
@@ -337,7 +341,7 @@ describe('runJob (sahte işçi)', () => {
           ctx,
         ),
     });
-    const registry: AdapterRegistry = new Map([
+    const registry: AdapterRegistry = new Map<string, WorkerAdapter>([
       ['fake', base],
       ['cirak', converts('cirak')],
       ['codex', converts('codex')],

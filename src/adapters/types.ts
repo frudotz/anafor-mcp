@@ -82,4 +82,10 @@ export interface WorkerAdapter {
   capabilities(): WorkerCapabilities;
   start(job: JobSpec, ctx: JobContext): RunHandle;
   resume?(job: JobSpec, ctx: JobContext): RunHandle;
+  /**
+   * Ölçüm için çalışma yapılandırması (#110, #122): sandbox kipi, kullanıcı ayarı yalıtımı gibi
+   * sağlayıcıya özgü, gizli olmayan değerler ve işte ETKİLİ olan model. Kimlik bilgisi ya da yol
+   * içermez. `env`, işçiye verilen ortamdır (ör. CODEX_HOME).
+   */
+  runtimeConfig?(ctx: { model: string | null; env: NodeJS.ProcessEnv }): Record<string, string>;
 }

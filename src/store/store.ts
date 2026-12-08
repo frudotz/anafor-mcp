@@ -338,7 +338,7 @@ export class Store {
       );
     // Ölçüm kohortu (#110, #122): bu olayı olan işler `current` kohortta sayılır. İş oluşturulurken
     // yazılır; böylece runner'a hiç ulaşmayan (başlatma hatası, yetim) işler de kohorta girer.
-    this.appendEvent(id, 'runtime', `anafor ${ANAFOR_VERSION} metrics=1`);
+    this.appendEvent(id, 'runtime', `anafor ${ANAFOR_VERSION} metrics=1 os=${process.platform}`);
     return this.mustGetJob(id);
   }
 

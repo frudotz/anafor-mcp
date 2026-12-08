@@ -10,6 +10,7 @@ import {
 import {
   aggregate,
   attributeInterventions,
+  failureSource,
   collectJobMetrics,
   type JobMetrics,
 } from '../../src/metrics/worker-metrics.js';
@@ -195,7 +196,68 @@ describe('sağlayıcı akışları: aynı adım modeli', () => {
   });
 });
 
+describe('başarısızlık kaynağı', () => {
+  const base = {
+    state: 'needs_review' as const,
+    interrupted: true,
+    hasResult: true,
+    error: null,
+    signals: {},
+    declared: [] as string[],
+  };
+  it('olay sinyalleri önce; sonra iş durumu; sonuçla biten başarısızlık model', () => {
+    expect(failureSource({ ...base, interrupted: false })).toBeNull();
+    expect(failureSource({ ...base, signals: { sandbox: 1, network: 1 } })).toBe('sandbox');
+    expect(failureSource({ ...base, signals: { approval: 2 } })).toBe('authorization');
+    expect(failureSource({ ...base, signals: { network: 1 } })).toBe('environment');
+    expect(failureSource({ ...base, state: 'failed_over', hasResult: false })).toBe('quota');
+    expect(failureSource({ ...base, state: 'timed_out', hasResult: false })).toBe('timeout');
+    expect(failureSource({ ...base, state: 'invalid_output', hasResult: false })).toBe('adapter');
+    expect(
+      failureSource({ ...base, state: 'failed', hasResult: false, error: 'İşçi çıkış kodu 1' }),
+    ).toBe('adapter');
+    expect(
+      failureSource({ ...base, state: 'failed', hasResult: false, error: 'worktree_setup x' }),
+    ).toBe('environment');
+    expect(failureSource({ ...base, declared: ['tool-missing'] })).toBe('environment');
+    expect(failureSource(base)).toBe('model');
+    // Kaynak etiketi (Anafor'un bildiği) ileti metninden önce; olay sinyalinden sonra.
+    const failed = { ...base, state: 'failed' as const, hasResult: false, error: 'x' };
+    expect(failureSource({ ...failed, tagged: 'sandbox' })).toBe('sandbox');
+    expect(failureSource({ ...failed, tagged: 'authorization' })).toBe('authorization');
+    expect(failureSource({ ...failed, tagged: 'adapter', signals: { network: 1 } })).toBe(
+      'environment',
+    );
+    expect(failureSource({ ...failed, tagged: 'bogus' })).toBe('unknown');
+    // Devredilecek işçi yokken kota: işçi çıkışı etiketine (adapter) rağmen quota.
+    expect(
+      failureSource({
+        ...failed,
+        error: 'İşçi çıkış kodu 1: You have hit your usage limit',
+        tagged: 'adapter',
+        declared: ['rate-limit'],
+      }),
+    ).toBe('quota');
+    // Şema dışı çıktı: şemayı işçi zorlamıyorsa output.
+    const inv = { ...base, state: 'invalid_output' as const, hasResult: false };
+    expect(failureSource({ ...inv, structured: 'prompted' })).toBe('output');
+    expect(failureSource({ ...inv, structured: 'native' })).toBe('adapter');
+    // İşçi çıkış hatası sonuçtan önce gelir.
+    expect(failureSource({ ...base, state: 'failed', error: 'İşçi çıkış kodu 1' })).toBe('adapter');
+    expect(failureSource({ ...base, state: 'failed', hasResult: false, error: '?' })).toBe(
+      'unknown',
+    );
+    // Ham akış yoksa işçi beyanı sinyal yerine kullanılır.
+    expect(failureSource({ ...base, signals: null, declared: ['sandbox'] })).toBe('sandbox');
+  });
+});
+
 const row = (o: Partial<JobMetrics>): JobMetrics => ({
+  difficulty: 'standard',
+  model: 'default',
+  os: 'win32',
+  config: 'sandbox=native',
+  failure_source: null,
   job_id: 'j',
   task_id: 't',
   worker: 'codex',
@@ -249,6 +311,23 @@ describe('toplama', () => {
     });
     expect(aggregate(rows, 'current').map((r) => r.worker)).toEqual(['antigravity']);
     expect(aggregate(rows, 'all')).toHaveLength(2);
+    expect(codex!.group).toBeNull();
+    expect(codex!.failure_sources).toEqual({});
+  });
+
+  it('boyuta göre gruplama ve kesinti kaynakları', () => {
+    const rows = [
+      row({ role: 'implementation', completed: false, failure_source: 'sandbox' }),
+      row({ role: 'implementation' }),
+      row({ role: 'review', completed: false, failure_source: 'model' }),
+    ];
+    const g = aggregate(rows, 'all', 'role');
+    expect(g.map((x) => [x.worker, x.group, x.jobs, x.completion_rate])).toEqual([
+      ['codex', 'implementation', 2, 50],
+      ['codex', 'review', 1, 0],
+    ]);
+    expect(g[0]!.failure_sources).toEqual({ sandbox: 1 });
+    expect(g[1]!.failure_sources).toEqual({ model: 1 });
   });
 
   it('müdahale aynı görevde ondan önce biten son işe yazılır (çift sayım yok)', () => {
@@ -300,21 +379,36 @@ describe('store üzerinden', () => {
       { ...base, id: 'a', state: 'needs_review', result: { status: 'partial' } },
       { ...base, id: 'b', state: 'merged', result: { status: 'completed' }, endedAt: null },
       { ...base, id: 'c', state: 'running', result: null },
+      { ...base, id: 'e', state: 'failed', result: null, error: 'Runner başlatılamadı' },
       { ...base, id: 'd', worker: 'director', state: 'merged', result: { status: 'completed' } },
     ];
     const fake = {
       paths: { root: t.dir, jobDir },
       listJobs: () => jobs,
       listEvents: (id: string) =>
-        id === 'b' ? [{ type: 'runtime', summary: 'anafor 0.10.0 metrics=1' }] : [],
+        id === 'e'
+          ? [{ type: 'failure_source', summary: 'environment' }]
+          : id === 'b'
+            ? [
+                { type: 'runtime', summary: 'anafor 0.10.0 metrics=1 os=linux' },
+                {
+                  type: 'runtime_config',
+                  summary: 'sandbox=native structured=native model=gpt-x windows_sandbox=n/a',
+                },
+              ]
+            : [],
     } as unknown as Store;
     const ms = collectJobMetrics(fake);
-    expect(ms.map((x) => x.job_id)).toEqual(['a', 'b']);
+    expect(ms.map((x) => x.job_id)).toEqual(['a', 'b', 'e']);
+    expect(ms[2]).toMatchObject({ failure_source: 'environment', model: 'default' });
     expect(ms[0]).toMatchObject({
       cohort: 'historical',
       completed: false,
       reviewed: false,
       interrupted_authz_event: true,
+      failure_source: 'sandbox',
+      os: 'unknown',
+      config: 'unknown',
       interventions: 1,
       duration_s: 60,
       auto_check: false,
@@ -322,6 +416,9 @@ describe('store üzerinden', () => {
     expect(ms[1]).toMatchObject({
       cohort: 'current',
       version: '0.10.0',
+      os: 'linux',
+      config: 'sandbox=native structured=native windows_sandbox=n/a',
+      model: 'gpt-x',
       completed: true,
       accepted: true,
       signals: null,

@@ -6,7 +6,7 @@
 
 `anafor permissions --workers [--days N] [--json]` (#110, observe) shows per worker the jobs, completed and interrupted counts, and the provider rejection classes of the interruptions: `sandbox`, `approval`, `network`, `mcp`, `permission`, `rate-limit`, `tool-missing`, `task`, `other`. Classes come from the blocker, missing-requirement, test and error texts of the result and may overlap. Summary prose is not used, because it produces false positives. Unfinished and cancelled jobs are not counted. Jobs that end without a result (`failed`, `timed_out`, `invalid_output`, `failed_over`) count as interruptions. **M3** is the share of finished jobs that were not interrupted for an authorization, sandbox or network reason (`sandbox`, `approval`, `network`, `mcp`, `permission`). Task, missing-tool and quota interruptions do not lower M3; they show up in the completion rate. Classes are derived from the worker's own output, so they are for observation only. When a job finishes, one observation line is written to `.anafor/audit/authorizations.jsonl` (`mode: observe`). This is a record only; it changes no decision.
 
-`anafor metrics [--cohort historical|current|all] [--json]` (#110, #122) shows the same measures for all three providers (Codex, cirak, Antigravity). Each measure is a separate success criterion; none replaces another:
+`anafor metrics [--cohort historical|current|all] [--by role|difficulty|model|os|config] [--json]` (#110, #122) shows the same measures for all three providers (Codex, cirak, Antigravity). Each measure is a separate success criterion; none replaces another:
 
 - **Completion:** the share of finished jobs whose worker result is `completed`. This is the overall task completion measure and is independent of M3.
 - **Acceptance** (`approved`, `merged`) and **changes requested** (`changes_requested`): quality signals from manager review. They are computed over reviewed jobs only; jobs still waiting for review are not in the denominator.
@@ -16,6 +16,24 @@
 - **Duration and tokens:** medians. **Interventions:** a manager intervention (`intervene_start`) is attributed to the last job on the same task that ended within the 24 hours before it, and reported per 10 jobs. Interventions without a task cannot be attributed to a job. Manager takeover jobs (`director`) are not providers and are left out of the report.
 
 **Cohort:** from this version on, a `runtime` event (`anafor <version> metrics=1`) is written when every job is created. Jobs with this event are in the `current` cohort, jobs without it in `historical`. This keeps historical data apart from jobs run under the new version, including jobs that ended before they could start.
+
+**Dimensions (`--by`):** results are grouped per worker and by the chosen dimension: `role` (task type), `difficulty` (the task review level `lightweight`, `standard`, `deep`; the manager's own assessment when creating the task; it defaults to `standard` when not given, so it is a rough proxy), `model` (the model effective in the job: assigned to the job, from the worker setting or from the Codex user config; for older jobs only the assigned model, or `default`), `os` (the operating system the job was created on) and `config` (the run configuration: sandbox mode, structured output mode, the Codex Windows sandbox setting, user config isolation). The operating system is recorded in the `runtime` event, the configuration in a `runtime_config` event written when the job starts; neither contains credentials or paths.
+
+**Interruption sources:** every interrupted job is assigned to one source. Precedence:
+
+1. `sandbox`: an unrecovered sandbox or file-permission rejection in the raw stream, or Anafor's OS sandbox requirement refusal;
+2. `authorization`: an approval or MCP denial, or Anafor's protected permission file refusal;
+3. `environment`: a network error, worktree setup, launch failure, a runner that could not start or died, a missing tool;
+4. `quota`: a failover because of quota;
+5. `timeout`: a timeout;
+6. `adapter`: a worker exit without a result, or invalid output from a provider that enforces the schema itself (`native`) (an Anafor adapter or provider CLI problem);
+7. `output`: output that does not match the schema from a provider that does not enforce it (`prompted`) (mostly model behaviour);
+8. `model`: a failure that ended with a result and without environment, sandbox or adapter signals (the model or the task itself);
+9. `unknown`: unclassified.
+
+For jobs that Anafor itself refuses or interrupts, the source comes from a `failure_source` event written at that moment; it does not depend on the message text or language. For older jobs without this event, the message text is used as a fallback. A quota signal (failover, or a declared rate limit) ranks before this event, so a usage limit that ends the worker with a non-zero exit is counted as `quota`, not `adapter`.
+
+For jobs without a raw stream, the classes declared by the worker are used instead of signals. The `model` source does not prove that the model is at fault; it also covers task difficulty. Measurement is collected continuously during real use, so routing decisions can rest over time on jobs outside benchmarks too. Small samples (for example 10 tasks per provider) are a first validation, not a definitive ranking.
 
 Anafor is an orchestration MCP server for frontier AI models: a manager agent plans work, dispatches it to workers, reviews results, and accepts them. You can configure which models take which roles. The manager does not edit code files itself; this rule is enforced by a hook.
 

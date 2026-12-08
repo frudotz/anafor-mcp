@@ -66,6 +66,10 @@ describe('korunan durum: iş öncesi', () => {
     const impl = await dispatch(x);
     expect(impl.state).toBe('failed');
     expect(impl.error).toContain('require_os_sandbox');
+    // Ölçüm (#110, #122): Anafor reddi ileti metnine değil, kaynak etiketine dayanır.
+    expect(store.listEvents(impl.id).find((e) => e.type === 'failure_source')?.summary).toBe(
+      'sandbox',
+    );
     const analysis = await dispatch(x, 'analysis');
     expect(analysis.state).not.toBe('failed');
   });
