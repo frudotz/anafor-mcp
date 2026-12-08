@@ -29,6 +29,8 @@ import { runLoopCommand } from './loop-cmd.js';
 import { recoverEnabled, recoverTrigger } from '../loop/recover.js';
 import { healthSignals, loopStatusText, statusLine, statuslineWorkers } from './health.js';
 import { collectWorkerAuthz } from '../governance/authz-observe.js';
+import { aggregate, collectJobMetrics } from '../metrics/worker-metrics.js';
+import { formatMetrics } from './metrics-cmd.js';
 import {
   collectPermissionReport,
   formatPermissionReport,
@@ -251,6 +253,24 @@ switch (cmd) {
           v.ok ? m().cli.protectOk : m().cli.protectDiff(v.baseline ? describeDiff(v.diff) : null),
         );
       process.exitCode = v.ok ? 0 : 1;
+    }
+    break;
+  }
+  case 'metrics': {
+    // Sağlayıcılar arası metrikler (#110, #122): kohort ayrı (historical | current | all).
+    const cohort = (flag('cohort') ?? 'all') as 'historical' | 'current' | 'all';
+    if (!['historical', 'current', 'all'].includes(cohort)) {
+      console.error(m().metrics.badCohort);
+      process.exitCode = 2;
+      break;
+    }
+    const store = new Store(projectRoot());
+    try {
+      const rows = aggregate(collectJobMetrics(store), cohort);
+      if (rest.includes('--json')) console.log(JSON.stringify(rows, null, 2));
+      else formatMetrics(rows).forEach((line) => console.log(line));
+    } finally {
+      store.close();
     }
     break;
   }

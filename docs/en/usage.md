@@ -6,6 +6,17 @@
 
 `anafor permissions --workers [--days N] [--json]` (#110, observe) shows per worker the jobs, completed and interrupted counts, and the provider rejection classes of the interruptions: `sandbox`, `approval`, `network`, `mcp`, `permission`, `rate-limit`, `tool-missing`, `task`, `other`. Classes come from the blocker, missing-requirement, test and error texts of the result and may overlap. Summary prose is not used, because it produces false positives. Unfinished and cancelled jobs are not counted. Jobs that end without a result (`failed`, `timed_out`, `invalid_output`, `failed_over`) count as interruptions. **M3** is the share of finished jobs that were not interrupted for an authorization, sandbox or network reason (`sandbox`, `approval`, `network`, `mcp`, `permission`). Task, missing-tool and quota interruptions do not lower M3; they show up in the completion rate. Classes are derived from the worker's own output, so they are for observation only. When a job finishes, one observation line is written to `.anafor/audit/authorizations.jsonl` (`mode: observe`). This is a record only; it changes no decision.
 
+`anafor metrics [--cohort historical|current|all] [--json]` (#110, #122) shows the same measures for all three providers (Codex, cirak, Antigravity). Each measure is a separate success criterion; none replaces another:
+
+- **Completion:** the share of finished jobs whose worker result is `completed`. This is the overall task completion measure and is independent of M3.
+- **Acceptance** (`approved`, `merged`) and **changes requested** (`changes_requested`): quality signals from manager review.
+- **Auto check:** the pass rate of the project's test command.
+- **M3 (event):** the share of jobs that finished without an authorization, sandbox or network rejection. The signal is read from the provider's raw stream (`.anafor/jobs/<id>/stdout.log`), not from the worker's own statement: for Codex, error codes (`EPERM`, `ENOTFOUND`…) in failed command output and failed MCP calls; for cirak, `permission_denials`; for Antigravity, `denied_actions` and failed tool steps. Only unrecovered failures count: if the same command later succeeded, it is not counted. `warning:` lines are ignored. Jobs without a raw stream are left out of this measure's denominator; the number of measured jobs is shown in parentheses. The signal shows that an unrecovered rejection occurred in an interrupted job, not that it caused the interruption.
+- **M3 (declared):** the same share from the worker's result text, for comparison.
+- **Duration and tokens:** medians. **Interventions:** manager interventions (`intervene_start`) opened on the same task within 24 hours after the job ended, per 10 jobs.
+
+**Cohort:** from this version on, a `runtime` event (`anafor <version> metrics=1`) is written at the start of every job. Jobs with this event are in the `current` cohort, jobs without it in `historical`. This keeps historical data apart from jobs run under the new version.
+
 Anafor is an orchestration MCP server for frontier AI models: a manager agent plans work, dispatches it to workers, reviews results, and accepts them. You can configure which models take which roles. The manager does not edit code files itself; this rule is enforced by a hook.
 
 ## 1. Installation

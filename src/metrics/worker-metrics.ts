@@ -1,0 +1,197 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { JobState } from '../core/states.js';
+import { observeJob, AUTHZ_CLASSES } from '../governance/authz-observe.js';
+import type { Job, Store } from '../store/store.js';
+import { extractSignals, type ProviderSignals } from './provider-signals.js';
+
+/**
+ * Sağlayıcılar arası karşılaştırılabilir işçi metrikleri (#110, #122). Her ölçüt ayrı bir başarı
+ * kriteridir; biri diğerinin yerine geçmez:
+ * - tamamlanma: işçinin sonucu `completed` (genel görev tamamlama, M3'ten bağımsız);
+ * - kabul: iş yönetici kabulünden geçti (`approved`, `merged`);
+ * - düzeltme isteği: iş `changes_requested` ile döndü (kalite sinyali);
+ * - otomatik kontrol: projenin test komutu geçti;
+ * - M3 (olay): sağlayıcı akışında doğrulanabilir yetki/sandbox/ağ reddi görülen kesintiler hariç
+ *   oran; M3 (beyan): işçinin sonuç metninden (karşılaştırma için);
+ * - süre, token; müdahale: işten sonra aynı görevde yönetici müdahalesi (`intervene_start`).
+ * Kohort: `runtime` olayı olan işler (bu sürümden itibaren) `current`, olmayanlar `historical`.
+ */
+export type Cohort = 'historical' | 'current';
+
+const FINISHED_EXCLUDED: readonly JobState[] = [
+  'queued',
+  'starting',
+  'running',
+  'validating',
+  'cancelled',
+];
+
+export interface JobMetrics {
+  job_id: string;
+  task_id: string;
+  worker: string;
+  role: string;
+  cohort: Cohort;
+  version: string | null;
+  completed: boolean;
+  accepted: boolean;
+  changes_requested: boolean;
+  auto_check: boolean | null;
+  duration_s: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cached_tokens: number | null;
+  /** null: ham akış yok (ölçülemedi). */
+  signals: ProviderSignals | null;
+  interrupted_authz_event: boolean | null;
+  interrupted_authz_declared: boolean;
+  interventions: number;
+}
+
+interface Intervention {
+  ts: string;
+  task_id?: string | null;
+}
+
+function readInterventions(root: string): Intervention[] {
+  try {
+    return readFileSync(join(root, '.anafor', 'audit', 'interventions.jsonl'), 'utf8')
+      .split('\n')
+      .filter((l) => l.includes('"intervene_start"'))
+      .flatMap((l) => {
+        try {
+          return [JSON.parse(l) as Intervention];
+        } catch {
+          return [];
+        }
+      });
+  } catch {
+    return [];
+  }
+}
+
+const RUNTIME_RE = /^anafor (\S+)/;
+
+export function jobMetrics(
+  store: Store,
+  job: Job,
+  interventions: Intervention[],
+): JobMetrics | null {
+  if (FINISHED_EXCLUDED.includes(job.state)) return null;
+  const worker = job.worker === 'claude-lite' ? 'cirak' : job.worker;
+  const runtime = store.listEvents(job.id, 0, 20).find((e) => e.type === 'runtime');
+  const version = runtime ? (RUNTIME_RE.exec(runtime.summary)?.[1] ?? null) : null;
+  const obs = observeJob(job);
+  const interrupted = obs?.interrupted ?? true;
+  const signals = extractSignals(job.worker, join(store.paths.jobDir(job.id), 'stdout.log'));
+  const authzSignal = signals ? Object.values(signals).some((n) => (n ?? 0) > 0) : null;
+  const start = job.startedAt ? Date.parse(job.startedAt) : NaN;
+  const end = job.endedAt ? Date.parse(job.endedAt) : NaN;
+  // Müdahale: iş bittikten sonraki 24 saat içinde aynı görevde açılan yönetici müdahalesi.
+  const interventionsAfter = Number.isFinite(end)
+    ? interventions.filter((i) => {
+        const t = Date.parse(i.ts);
+        return i.task_id === job.taskId && t >= end && t - end < 86_400_000;
+      }).length
+    : 0;
+  const u = job.usage;
+  return {
+    job_id: job.id,
+    task_id: job.taskId,
+    worker,
+    role: job.role,
+    cohort: runtime ? 'current' : 'historical',
+    version,
+    completed: obs?.status === 'completed',
+    accepted: job.state === 'approved' || job.state === 'merged',
+    changes_requested: job.state === 'changes_requested',
+    auto_check: job.autoCheck ? job.autoCheck.passed : null,
+    duration_s:
+      Number.isFinite(start) && Number.isFinite(end) ? Math.round((end - start) / 1000) : null,
+    input_tokens: u?.inputTokens ?? null,
+    output_tokens: u?.outputTokens ?? null,
+    cached_tokens: u?.cachedInputTokens ?? null,
+    signals,
+    interrupted_authz_event: authzSignal === null ? null : interrupted && authzSignal,
+    interrupted_authz_declared: Boolean(obs?.classes.some((c) => AUTHZ_CLASSES.includes(c))),
+    interventions: interventionsAfter,
+  };
+}
+
+export interface WorkerMetricsRow {
+  worker: string;
+  cohort: Cohort | 'all';
+  jobs: number;
+  /** Genel görev tamamlama, % (bağımsız başarı kriteri). */
+  completion_rate: number | null;
+  acceptance_rate: number | null;
+  changes_requested_rate: number | null;
+  auto_check_pass_rate: number | null;
+  /** M3, olay tabanlı, %: ham akışı olan işler üzerinden. */
+  m3_event: number | null;
+  /** Olay tabanlı ölçümün kapsadığı iş sayısı. */
+  m3_event_jobs: number;
+  /** M3, işçi beyanından, % (karşılaştırma için). */
+  m3_declared: number | null;
+  median_duration_s: number | null;
+  median_input_tokens: number | null;
+  median_output_tokens: number | null;
+  /** 10 iş başına yönetici müdahalesi. */
+  interventions_per_10: number | null;
+  signals: ProviderSignals;
+}
+
+const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
+function median(xs: (number | null)[]): number | null {
+  const v = xs.filter((x): x is number => typeof x === 'number').sort((a, b) => a - b);
+  if (!v.length) return null;
+  const m = Math.floor(v.length / 2);
+  return v.length % 2 ? v[m]! : Math.round((v[m - 1]! + v[m]!) / 2);
+}
+
+export function aggregate(rows: JobMetrics[], cohort: Cohort | 'all'): WorkerMetricsRow[] {
+  const by = new Map<string, JobMetrics[]>();
+  for (const r of rows)
+    if (cohort === 'all' || r.cohort === cohort) by.set(r.worker, [...(by.get(r.worker) ?? []), r]);
+  return [...by.entries()]
+    .map(([worker, js]) => {
+      const n = js.length;
+      const measured = js.filter((j) => j.interrupted_authz_event !== null);
+      const checked = js.filter((j) => j.auto_check !== null);
+      const signals: ProviderSignals = {};
+      for (const j of js)
+        for (const [k, v] of Object.entries(j.signals ?? {}))
+          signals[k as keyof ProviderSignals] =
+            (signals[k as keyof ProviderSignals] ?? 0) + (v ?? 0);
+      return {
+        worker,
+        cohort,
+        jobs: n,
+        completion_rate: pct(js.filter((j) => j.completed).length, n),
+        acceptance_rate: pct(js.filter((j) => j.accepted).length, n),
+        changes_requested_rate: pct(js.filter((j) => j.changes_requested).length, n),
+        auto_check_pass_rate: pct(checked.filter((j) => j.auto_check).length, checked.length),
+        m3_event: pct(measured.filter((j) => !j.interrupted_authz_event).length, measured.length),
+        m3_event_jobs: measured.length,
+        m3_declared: pct(js.filter((j) => !j.interrupted_authz_declared).length, n),
+        median_duration_s: median(js.map((j) => j.duration_s)),
+        median_input_tokens: median(js.map((j) => j.input_tokens)),
+        median_output_tokens: median(js.map((j) => j.output_tokens)),
+        interventions_per_10: n
+          ? Math.round((js.reduce((a, j) => a + j.interventions, 0) / n) * 100) / 10
+          : null,
+        signals,
+      };
+    })
+    .sort((a, b) => b.jobs - a.jobs || (a.worker < b.worker ? -1 : 1));
+}
+
+/** Store'daki bitmiş işlerin metrikleri. */
+export function collectJobMetrics(store: Store): JobMetrics[] {
+  const interventions = readInterventions(store.paths.root);
+  return store.listJobs().flatMap((j) => {
+    const m = jobMetrics(store, j, interventions);
+    return m ? [m] : [];
+  });
+}
