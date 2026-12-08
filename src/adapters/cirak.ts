@@ -1,3 +1,4 @@
+import { SAFE_COMMAND } from '../governance/evidence.js';
 import { spawnSync } from 'node:child_process';
 import { bundleStatus, installedClaudeBundles } from '../extensions/bundles.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -173,7 +174,7 @@ export const DEFAULT_WRITE_TOOLS = [
 /** K4: salt okunur işte doğrulama komutları birebir izin kuralı olarak (ek argüman yok). */
 export function verifyRules(commands: readonly string[] | undefined): string[] {
   return (commands ?? [])
-    .filter((c) => /^[\w:@./ -]+$/.test(c))
+    .filter((c) => SAFE_COMMAND.test(c))
     .flatMap((c) => [`Bash(${c})`, `PowerShell(${c})`]);
 }
 

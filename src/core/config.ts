@@ -211,6 +211,9 @@ export function loadConfig(root: string): AnaforConfig {
     local.workers?.antigravity?.enabled !== true
   )
     warnOnce('agy-project-enable', m().adapters.projectAntigravityEnableIgnored);
+  // K4 doğrulama komutları da yalnız yerel yapılandırmadan açılır: depo içeriği açamaz.
+  if (project.review?.verify_commands === true && trusted.review?.verify_commands !== true)
+    warnOnce('verify-project-enable', m().adapters.projectVerifyIgnored);
   for (const cfg of [local, project]) {
     if (cfg.workers?.['claude-lite'])
       cfg.workers.cirak = { ...cfg.workers['claude-lite'], ...cfg.workers.cirak };
@@ -249,7 +252,12 @@ export function loadConfig(root: string): AnaforConfig {
     ...DEFAULT_CONFIG,
     ...local,
     ...project,
-    review: { ...DEFAULT_CONFIG.review, ...local.review, ...project.review },
+    review: {
+      ...DEFAULT_CONFIG.review,
+      ...local.review,
+      ...project.review,
+      verify_commands: trusted.review?.verify_commands === true,
+    },
     statusline: { workers: ['codex'], ...local.statusline, ...project.statusline },
     workers,
     capacity: { ...DEFAULT_CAPACITY, ...local.capacity, ...project.capacity },

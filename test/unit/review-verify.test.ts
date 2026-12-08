@@ -1,9 +1,12 @@
-import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CirakAdapter, verifyRules } from '../../src/adapters/cirak.js';
 import { compilePrompt } from '../../src/core/prompt.js';
+import { loadConfig } from '../../src/core/config.js';
 import { verificationCommands } from '../../src/governance/evidence.js';
+import { gitStatusLines, verifyEligible } from '../../src/runner/run-job.js';
 import { Store } from '../../src/store/store.js';
 import { tempDir } from '../helpers.js';
 
@@ -114,5 +117,66 @@ describe('iş emri', () => {
     expect(compilePrompt(task, mk('review'), { lang: 'tr' })).not.toContain(
       '## Doğrulama komutları',
     );
+  });
+});
+
+describe('inceleme bulguları (#129)', () => {
+  let t: ReturnType<typeof tempDir>;
+  beforeEach(() => {
+    t = tempDir();
+  });
+  afterEach(() => t.cleanup());
+
+  it('yalnız OS sandbox altında, salt okunur inceleme ya da analizde', () => {
+    const on = { review: { verify_commands: true } };
+    const ro = (role: string) => ({ workspaceMode: 'readonly', role });
+    expect(verifyEligible(on, ro('review'), { sandbox: 'native' })).toBe(true);
+    expect(verifyEligible(on, ro('analysis'), { sandbox: 'native' })).toBe(true);
+    // Sandbox yok (Windows'ta cirak, Antigravity): komut verilmez, iş emrinde de listelenmez.
+    expect(verifyEligible(on, ro('review'), { sandbox: 'none' })).toBe(false);
+    expect(verifyEligible(on, ro('implementation'), { sandbox: 'native' })).toBe(false);
+    expect(
+      verifyEligible(on, { workspaceMode: 'shared', role: 'review' }, { sandbox: 'native' }),
+    ).toBe(false);
+    expect(verifyEligible({ review: {} }, ro('review'), { sandbox: 'native' })).toBe(false);
+  });
+
+  it('metakarakterli test_command listeye girmez', () => {
+    expect(verificationCommands(t.dir, 'npm test && rm -rf x')).toEqual([]);
+    expect(verificationCommands(t.dir, 'make verify')).toEqual(['make verify']);
+  });
+
+  it('anahtar yalnız yerel yapılandırmadan açılır', () => {
+    writeFileSync(
+      join(t.dir, 'anafor.config.json'),
+      JSON.stringify({ review: { verify_commands: true } }),
+    );
+    expect(loadConfig(t.dir).review.verify_commands).toBe(false);
+    mkdirSync(join(t.dir, '.anafor'), { recursive: true });
+    writeFileSync(
+      join(t.dir, '.anafor', 'config.json'),
+      JSON.stringify({ review: { verify_commands: true } }),
+    );
+    expect(loadConfig(t.dir).review.verify_commands).toBe(true);
+  });
+
+  it('yazım tespiti: yeni dosya ve zaten değişmiş dosyaya yeniden yazım', () => {
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: t.dir, stdio: 'ignore' });
+    g('init', '-q');
+    g('config', 'user.email', 't@example.com');
+    g('config', 'user.name', 't');
+    writeFileSync(join(t.dir, 'a.txt'), '1');
+    g('add', '.');
+    g('commit', '-qm', 'i');
+    writeFileSync(join(t.dir, 'a.txt'), '2'); // incelemeden önce değişmiş
+    const before = new Set(gitStatusLines(t.dir));
+    expect(gitStatusLines(t.dir)!.filter((l) => !before.has(l))).toEqual([]);
+    writeFileSync(join(t.dir, 'a.txt'), '3');
+    mkdirSync(join(t.dir, '__snapshots__'));
+    writeFileSync(join(t.dir, '__snapshots__', 'x.snap'), 's');
+    const changed = gitStatusLines(t.dir)!.filter((l) => !before.has(l));
+    expect(changed.some((l) => l.includes('a.txt'))).toBe(true);
+    expect(changed.some((l) => l.includes('x.snap'))).toBe(true);
+    expect(gitStatusLines(join(t.dir, '..', 'nope-' + Date.now()))).toBeNull();
   });
 });

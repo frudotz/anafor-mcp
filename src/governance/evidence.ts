@@ -294,7 +294,11 @@ export function generateScanEvidence(
   };
 }
 
-/** Yazma yapmayan doğrulama betikleri (K4). build ve check çıktı yazdığı için alınmaz. */
+/**
+ * Doğrulama betikleri (K4). Amaçları gereği çıktı üretmezler; build ve check derleme çıktısı yazdığı
+ * için alınmaz. Test çerçeveleri yine de snapshot ya da önbellek yazabilir: yazımlar iş sonunda
+ * tespit edilir (run-job). Testler projenin kodunu çalıştırır; sınır, işçinin OS sandbox'ıdır.
+ */
 const READ_ONLY_SCRIPTS = ['test', 'lint', 'typecheck', 'format:check'] as const;
 
 /**
@@ -316,8 +320,11 @@ export function verificationCommands(cwd: string, testCommand?: string | null): 
       // bozuk package.json: komut yok
     }
   }
-  return [...new Set(out)];
+  return [...new Set(out)].filter((c) => SAFE_COMMAND.test(c));
 }
+
+/** Birebir izin kuralına uygun komut: kabuk metakarakteri, tırnak ve joker yok. */
+export const SAFE_COMMAND = /^[\w:@./ -]+$/;
 
 /** Projede bir test komutu tahmin eder (package.json test betiği). */
 export function detectTestCommand(cwd: string): string | null {

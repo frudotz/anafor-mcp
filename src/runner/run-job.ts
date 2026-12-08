@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { recordJobObservation } from '../governance/authz-observe.js';
+import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AdapterRegistry } from '../adapters/registry.js';
@@ -133,7 +134,7 @@ export async function runJob(
     const rc = {
       sandbox: caps.sandbox,
       structured: caps.structuredOutput,
-      ...(loadConfig(store.paths.root).review.verify_commands === true ? { verify: 'on' } : {}),
+      ...(verifyEligible(loadConfig(store.paths.root), job, caps) ? { verify: 'on' } : {}),
       ...(adapter.runtimeConfig?.({ model: job.model, env: opts.env ?? process.env }) ?? {}),
     };
     store.appendEvent(
@@ -281,15 +282,15 @@ ${r.stderr ?? ''}`,
     job.workspaceMode !== 'readonly';
   if (networkRequested)
     store.appendEvent(job.id, 'network', networkApplied ? 'enabled' : 'requested-not-applied');
-  // K4 (#110 A1): salt okunur inceleme ve analiz işine yazmayan doğrulama komutları (anahtarla).
-  const verifyCommands =
-    config.review.verify_commands === true &&
-    job.workspaceMode === 'readonly' &&
-    (job.role === 'review' || job.role === 'analysis')
-      ? verificationCommands(job.workdir, config.test_command)
-      : [];
+  // K4 (#110 A1): salt okunur inceleme ve analiz işine doğrulama komutları (yerel anahtarla). Testler
+  // incelenen işçinin yazdığı kodu çalıştırır: yalnız OS sandbox'ı altında çalışan işçilere verilir.
+  const verifyCommands = verifyEligible(config, job, adapter.capabilities())
+    ? verificationCommands(job.workdir, config.test_command)
+    : [];
   if (verifyCommands.length)
     store.appendEvent(job.id, 'verify_commands', verifyCommands.join(' | '));
+  // Test çerçeveleri snapshot ya da önbellek yazabilir: iş öncesi durum, sonda karşılaştırılır.
+  const verifyBefore = verifyCommands.length ? gitStatusLines(job.workdir) : null;
   const prompt = compilePrompt(task, job, {
     ...(verifyCommands.length ? { verifyCommands } : {}),
     ...(networkApplied ? { network: true } : {}),
@@ -407,6 +408,13 @@ ${r.stderr ?? ''}`,
   }
   const outcome = streamError ? await handle.done.catch(() => null) : await handle.done;
   if (!streamError) learnCost();
+  let verifyWrites: string[] = [];
+  if (verifyBefore) {
+    const before = new Set(verifyBefore);
+    verifyWrites = (gitStatusLines(job.workdir) ?? []).filter((l) => !before.has(l));
+    if (verifyWrites.length)
+      store.appendEvent(job.id, 'verify_writes', verifyWrites.slice(0, 20).join(' | '));
+  }
 
   // Korunan durum (#110): iş bittikten sonra yetki ve ayar dosyaları temel kayıtla karşılaştırılır.
   // Fark varsa (yönetici o sırada meşru bir yazım yapmadıysa) geri yüklenir ve iş başarısız sayılır.
@@ -564,6 +572,11 @@ ${r.stderr ?? ''}`,
 
   writeFileSync(join(artifactsDir, 'result.json'), JSON.stringify(v.value, null, 2));
   let resultWarnings = v.warnings;
+  if (verifyWrites.length)
+    resultWarnings = [
+      ...resultWarnings,
+      `verify_commands: çalışma alanında değişen dosyalar: ${verifyWrites.slice(0, 20).join(', ')}`,
+    ];
   if (config.auto_check && job.role === 'implementation' && job.workspaceMode === 'worktree') {
     const command = config.test_command ?? detectTestCommand(job.workdir);
     const evidenceDir = join(store.paths.root, '.anafor', 'evidence');
@@ -686,4 +699,42 @@ export async function checkProtectedAfterJob(
   if (!t) return null;
   restoreProtected(root, t.target);
   return describeDiff(t.diff);
+}
+
+/** K4 uygunluğu: anahtar açık, salt okunur inceleme ya da analiz, işçi OS sandbox'ı altında. */
+export function verifyEligible(
+  config: { review: { verify_commands?: boolean } },
+  job: { workspaceMode: string; role: string },
+  caps: { sandbox: 'native' | 'none' },
+): boolean {
+  return (
+    config.review.verify_commands === true &&
+    caps.sandbox === 'native' &&
+    job.workspaceMode === 'readonly' &&
+    (job.role === 'review' || job.role === 'analysis')
+  );
+}
+
+/**
+ * Çalışma alanının git durum satırları (izlenmeyenler dahil) ve içerik özeti; git yoksa null. Özet,
+ * iş öncesinde zaten değişmiş bir dosyaya yeniden yazılmasını da yakalar.
+ */
+export function gitStatusLines(cwd: string): string[] | null {
+  const r = git(cwd, ['status', '--porcelain=v1', '-uall']);
+  if (r.code !== 0) return null;
+  return r.stdout
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => {
+      const path = line.slice(3).split(' -> ').pop() ?? '';
+      try {
+        const digest = createHash('sha256')
+          .update(readFileSync(join(cwd, path.replace(/^"|"$/g, ''))))
+          .digest('hex')
+          .slice(0, 12);
+        return `${line} #${digest}`;
+      } catch {
+        return line; // silinmiş ya da okunamayan
+      }
+    });
 }

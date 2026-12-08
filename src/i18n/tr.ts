@@ -618,6 +618,8 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
       '.anafor/config.json git tarafından izleniyor, bu yüzden depo içeriği sayılıyor: Antigravity açma, agy ikilisi ve komut izinleri ile user_config inherit bu dosyadan alınmaz. İzlemeyi kaldırın (git rm --cached .anafor/config.json).',
     projectAntigravityEnableIgnored:
       'anafor.config.json içindeki workers.antigravity.enabled yok sayıldı; Antigravity yalnız .anafor/config.json içinden açılır.',
+    projectVerifyIgnored:
+      'anafor.config.json içindeki review.verify_commands yok sayıldı; doğrulama komutları yalnız .anafor/config.json içinden açılır.',
     agyMissing: 'agy kurulu değil',
     opencodeModel: 'workers.opencode.model ayarlanmalı (provider/model)',
     opencodeAnthropic:

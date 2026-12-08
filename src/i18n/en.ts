@@ -624,6 +624,8 @@ Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-ri
       '.anafor/config.json is tracked by git, so it is treated as repository content: Antigravity enablement, the agy binary and command permissions, and user_config inherit are ignored from it. Untrack it (git rm --cached .anafor/config.json).',
     projectAntigravityEnableIgnored:
       'Ignored workers.antigravity.enabled in anafor.config.json; Antigravity can only be enabled from .anafor/config.json.',
+    projectVerifyIgnored:
+      'Ignored review.verify_commands in anafor.config.json; verification commands can only be enabled from .anafor/config.json.',
     agyMissing: 'agy is not installed',
     opencodeModel: 'workers.opencode.model must be set (provider/model)',
     opencodeAnthropic:

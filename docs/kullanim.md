@@ -200,12 +200,12 @@ Windows sandbox'ında ağ engeli `EACCES` olarak görünür; bu nedenle `anafor 
 
 ### İncelemede doğrulama komutları
 
-`review.verify_commands: true` (varsayılan `false`; #110 A1, K4) salt okunur inceleme ve analiz işlerine projenin yazma yapmayan doğrulama komutlarını verir: `test_command`, package.json içindeki `test`, `lint`, `typecheck` ve `format:check` betikleri. `build` ve `check` çıktı yazdığı için verilmez.
+`review.verify_commands: true` (#110 A1, K4) salt okunur inceleme ve analiz işlerine projenin doğrulama komutlarını verir: `test_command` ve package.json içindeki `test`, `lint`, `typecheck` ve `format:check` betikleri. `build` ve `check` derleme çıktısı yazdığı için verilmez. Varsayılan kapalıdır ve yalnız `.anafor/config.json` içinden açılır; depodaki `anafor.config.json` bu anahtarı açamaz.
 
-- **İş emri:** komutlar listelenir; işçiden bunları birebir çalıştırması ve sonuçlarını bulgu kanıtı olarak yazması istenir.
-- **cirak:** komutlar birebir izin kuralı olarak eklenir (`Bash(npm test)`, `PowerShell(npm test)`); ek argüman ve kabuk metakarakteri içeren komut kabul edilmez. Yazma araçları yasak kalır. Gerçek Claude Code ile doğrulandı: birebir komut çalışır, `npm test -- --extra` reddedilir.
-- **Codex:** salt okunur sandbox yazmayı zaten engeller; yalnız iş emrindeki liste eklenir.
-- **Kayıt:** iş başına `verify_commands` olayı; `runtime_config` olayında `verify=on`, böylece `anafor metrics --by config` açık ve kapalı işleri ayırır.
+- **Yalnız OS sandbox'ı altında:** testler incelenen işçinin yazdığı kodu çalıştırır. Bu yüzden komutlar yalnız OS sandbox'ı etkin işçilere verilir: Codex ve `os_sandbox` etkin cirak. Windows'taki cirak ve Antigravity bu komutları almaz; iş emrinde de listelenmez.
+- **cirak:** komutlar birebir izin kuralı olarak eklenir (`Bash(npm test)`, `PowerShell(npm test)`). Kabuk metakarakteri, tırnak ya da joker içeren komut listeye girmez. Yazma araçları yasak kalır. Gerçek Claude Code ile doğrulandı: birebir komut çalışır, `npm test -- --extra` reddedilir.
+- **Yazımlar:** test çerçeveleri snapshot, kapsam raporu ya da önbellek yazabilir. Çalışma alanının git durumu ve dosya özetleri iş öncesi ve sonrası karşılaştırılır; değişen dosyalar `verify_writes` olayına ve işin uyarılarına yazılır.
+- **Kayıt:** iş başına `verify_commands` olayı; `runtime_config` olayında yalnız uygun işlerde `verify=on`, böylece `anafor metrics --by config` açık ve kapalı işleri ayırır.
 
 Varsayılan, A1 benchmark sonucuna göre belirlenecek.
 

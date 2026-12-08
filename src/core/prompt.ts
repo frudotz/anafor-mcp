@@ -24,7 +24,7 @@ const P = {
       '- Her kabul ölçütüne karşılandı/kısmen/karşılanmadı kararı ver. Kısmen veya karşılanmadı varsa status completed olsa bile findings içine medium+ bulgu ekle.',
     reportLanguage: '- Raporu iş emrinin dilinde yaz (tr ise Türkçe).',
     verifyHeader:
-      '## Doğrulama komutları\nBulgularını kanıtlamak için projenin şu doğrulama komutlarını birebir çalıştırabilirsin (dosya yazmazlar; argüman ekleme, düzeltme kipi kullanma). Sonuçlarını bulgu kanıtı olarak yaz:',
+      '## Doğrulama komutları\nBulgularını kanıtlamak için projenin şu doğrulama komutlarını birebir çalıştırabilirsin. Argüman ekleme; düzeltme ya da snapshot güncelleme kipi kullanma. Çalışma alanına yazılan dosyalar iş sonunda tespit edilir ve uyarı olarak raporlanır. Sonuçlarını bulgu kanıtı olarak yaz:',
     networkOn: `## Ağ izni
 Bu işte ağ erişimi açık (yönetici açtı); bu bölüm, Sınırlar'daki ağ maddesinin yerine geçer.
 - İş emrinin gerektirdiği ağ işlemlerini (ör. gh, curl, git fetch, projenin paket yöneticisi) okuma amaçlı dene; engellenirse "blockers" alanına yaz.
@@ -87,7 +87,7 @@ Son mesajın YALNIZCA WorkerResult v1 şemasına uyan tek bir JSON nesnesi olmal
       '- Decide met/partly met/not met for every acceptance criterion. If any is partly met or not met, add a medium+ finding even when status is completed.',
     reportLanguage: '- Write the report in the job order language (if tr, use Turkish).',
     verifyHeader:
-      '## Verification commands\nTo back your findings, you may run these project verification commands exactly as written (they do not write files; do not add arguments or use fix modes). Report their results as finding evidence:',
+      '## Verification commands\nTo back your findings, you may run these project verification commands exactly as written. Do not add arguments; do not use fix or snapshot-update modes. Files written to the workspace are detected at the end of the job and reported as a warning. Report their results as finding evidence:',
     networkOn: `## Network access
 Network access is enabled for this job (the manager enabled it); this section replaces the network rule in Boundaries.
 - Try the read operations the job order requires (for example gh, curl, git fetch, the project's package manager); if they are blocked, write them in "blockers".
