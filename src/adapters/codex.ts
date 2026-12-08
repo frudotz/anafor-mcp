@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { runLineProcess } from './process.js';
@@ -204,6 +204,41 @@ function parseTomlString(source: string): string | null {
   return single?.[1] ?? null;
 }
 
+/**
+ * Kullanıcı düzeyi Codex skill dosyaları (#112): `~/.agents/skills/<ad>/SKILL.md` ve
+ * `$CODEX_HOME/skills/<ad>/SKILL.md` (yerleşik `.system` hariç). Okunamayan dizin atlanır.
+ */
+export function codexUserSkillFiles(
+  env: NodeJS.ProcessEnv = process.env,
+  home: string = homedir(),
+): string[] {
+  const dirs = [
+    join(home, '.agents', 'skills'),
+    join(env.CODEX_HOME || join(home, '.codex'), 'skills'),
+  ];
+  const files: string[] = [];
+  for (const dir of dirs) {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names.sort()) {
+      if (name.startsWith('.')) continue;
+      const file = join(dir, name, 'SKILL.md');
+      if (existsSync(file)) files.push(file.split('\\').join('/'));
+    }
+  }
+  return files;
+}
+
+/** `skills.config` girdisi: verilen SKILL.md dosyalarını bu oturum için kapatır (yola göre). */
+export function skillsDisableConfig(files: string[]): string {
+  const entries = files.map((f) => `{path=${JSON.stringify(f)},enabled=false}`);
+  return `skills.config=[${entries.join(',')}]`;
+}
+
 export function readCodexUserConfig(env: NodeJS.ProcessEnv = process.env): CodexUserConfig {
   try {
     const text = readFileSync(
@@ -240,6 +275,8 @@ export interface CodexAdapterOptions {
   /** Yalnızca Windows: Codex `windows.sandbox` ayarını Anafor işleri için ezer. */
   windowsSandbox?: CodexWindowsSandbox;
   userConfig?: 'isolate' | 'inherit';
+  /** Test için ev dizini ezmesi (kullanıcı skill'leri `~/.agents/skills`). */
+  homeDir?: string;
   /** Test için platform ezmesi. */
   platform?: NodeJS.Platform;
   probeRunner?: (
@@ -290,6 +327,7 @@ export class CodexAdapter implements WorkerAdapter {
   private readonly windowsSandbox: CodexWindowsSandbox | undefined;
   private readonly platform: NodeJS.Platform;
   private readonly userConfig: 'isolate' | 'inherit';
+  private readonly homeDir: string;
   private readonly probeRunner: NonNullable<CodexAdapterOptions['probeRunner']>;
 
   constructor(opts: CodexAdapterOptions = {}) {
@@ -298,6 +336,7 @@ export class CodexAdapter implements WorkerAdapter {
     this.windowsSandbox = opts.windowsSandbox;
     this.platform = opts.platform ?? process.platform;
     this.userConfig = opts.userConfig ?? 'isolate';
+    this.homeDir = opts.homeDir ?? homedir();
     this.probeRunner =
       opts.probeRunner ??
       ((bin, args, cwd, input) => {
@@ -343,7 +382,9 @@ export class CodexAdapter implements WorkerAdapter {
       '-s',
       'read-only',
       '--skip-git-repo-check',
-      ...(this.userConfig !== 'inherit' ? ['--ignore-user-config', ...this.isolationArgs()] : []),
+      ...(this.userConfig !== 'inherit'
+        ? ['--ignore-user-config', ...this.isolationArgs(process.env)]
+        : []),
       ...this.sandboxArgs(),
       '-',
     ];
@@ -458,7 +499,7 @@ export class CodexAdapter implements WorkerAdapter {
       job.sandbox,
       '--skip-git-repo-check',
       ...(this.userConfig !== 'inherit' ? ['--ignore-user-config'] : []),
-      ...(this.userConfig !== 'inherit' ? this.isolationArgs() : []),
+      ...(this.userConfig !== 'inherit' ? this.isolationArgs(ctx.env) : []),
       ...this.inheritedSafeConfigArgs(job, ctx),
       ...this.sandboxArgs(),
       ...this.tuningArgs(job),
@@ -480,7 +521,7 @@ export class CodexAdapter implements WorkerAdapter {
       'resume',
       job.resumeSessionRef,
       ...(this.userConfig !== 'inherit' ? ['--ignore-user-config'] : []),
-      ...(this.userConfig !== 'inherit' ? this.isolationArgs() : []),
+      ...(this.userConfig !== 'inherit' ? this.isolationArgs(ctx.env) : []),
       ...this.inheritedSafeConfigArgs(job, ctx),
       '--json',
       '--output-schema',
@@ -512,7 +553,8 @@ export class CodexAdapter implements WorkerAdapter {
     return args;
   }
 
-  private isolationArgs(): string[] {
+  private isolationArgs(env: NodeJS.ProcessEnv): string[] {
+    const userSkills = codexUserSkillFiles(env, this.homeDir);
     return [
       '-c',
       'features.apps=false',
@@ -520,6 +562,12 @@ export class CodexAdapter implements WorkerAdapter {
       'features.image_generation=false',
       '-c',
       'web_search="disabled"',
+      // #112: işçi yalnız projenin kendi skill'lerini (`.agents/skills`) görür.
+      '-c',
+      'skills.bundled.enabled=false',
+      '-c',
+      'features.plugins=false',
+      ...(userSkills.length ? ['-c', skillsDisableConfig(userSkills)] : []),
     ];
   }
 
