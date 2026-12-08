@@ -408,6 +408,8 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
   },
 
   ext: {
+    profileSet: (n: string) => `Yetenek profili kaydedildi: ${n}`,
+    profileCleared: (n: string) => `Yetenek profili silindi: ${n}`,
     install:
       'SkillSpector bulunamadı. Kurulum (Python 3.12/3.13): `py -3.13 -m venv ~/.anafor/tools/skillspector` ve `~/.anafor/tools/skillspector/Scripts/python -m pip install git+https://github.com/NVIDIA/skillspector.git` (Linux/macOS: bin/python), ya da `uv tool install --python 3.13 git+https://github.com/NVIDIA/skillspector.git`. Özel yol: anafor.config.json → extensions.skillspector_bin',
     scan: 'tarama',
@@ -427,6 +429,8 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
                                           kurulu Claude Code eklenti paketini tarar ve kaydeder
   anafor ext adopt <ad> [--user] [--accept-risk]
                                           zaten kurulu bir skill'i yerinde tarar ve kaydeder
+  anafor ext profile <ad> [--user] [--kind skill|mcp|bundle] --file <json> | --clear
+                                          yetenek profilini (#108) ayarlar ya da siler
   anafor ext remove <ad> [--user] [--mcp|--bundle] kaydı siler (dosyalara dokunmaz)
 Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept-risk ile (kullanıcı onayı).`,
     noneInstalled: 'Kurulu yerel skill veya proje MCP sunucusu yok.',

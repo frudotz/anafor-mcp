@@ -1,8 +1,15 @@
 import { loadConfig } from '../core/config.js';
 import { addMcp, addSkill, adoptBundle, adoptSkill, type GateOutcome } from '../extensions/gate.js';
-import { checkExtensions, readRegistry, removeEntry } from '../extensions/registry.js';
+import {
+  checkExtensions,
+  readRegistry,
+  removeEntry,
+  setCapability,
+} from '../extensions/registry.js';
 import { findSkillspector, type ScanResult } from '../extensions/skillspector.js';
 import { m } from '../i18n/index.js';
+import { readFileSync } from 'node:fs';
+import { validateProfile, type CapabilityProfile } from '../extensions/capabilities.js';
 
 /** SkillSpector kurulum yönergesi (geçerli dilde). */
 const kurulum = () => m().ext.install;
@@ -56,6 +63,33 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
     const bad = all.filter((e) => e.status !== 'ok');
     if (bad.length) lines.push('', m().ext.blockedCount(bad.length));
     return { lines, code: bad.length ? 1 : 0 };
+  }
+  if (sub === 'profile') {
+    // Yetenek profili (#108): `anafor ext profile <ad> [--user] [--kind skill|mcp|bundle] --file <json> | --clear`
+    const name = rest.find(
+      (a, i) => !a.startsWith('--') && !['--file', '--kind'].includes(rest[i - 1] ?? ''),
+    );
+    const kind = (flag('kind') ?? 'skill') as 'skill' | 'mcp' | 'bundle';
+    const sc = kind === 'bundle' ? 'user' : scope;
+    const e = name
+      ? readRegistry(sc, root).find((x) => x.name === name && x.kind === kind)
+      : undefined;
+    if (!name || (!has('clear') && !flag('file'))) return { lines: [help()], code: 2 };
+    if (!e) return { lines: [m().ext.notFound(name)], code: 1 };
+    if (has('clear')) {
+      setCapability(root, sc, kind, name, undefined);
+      return { lines: [m().ext.profileCleared(name)], code: 0 };
+    }
+    let profile: unknown;
+    try {
+      profile = JSON.parse(readFileSync(flag('file')!, 'utf8'));
+    } catch (err) {
+      return { lines: [(err as Error).message], code: 1 };
+    }
+    const errs = validateProfile(profile);
+    if (errs.length) return { lines: errs, code: 1 };
+    setCapability(root, sc, kind, name, profile as CapabilityProfile);
+    return { lines: [m().ext.profileSet(name)], code: 0 };
   }
   if (sub === 'list') {
     const all = [...readRegistry('project', root), ...readRegistry('user', root)];
