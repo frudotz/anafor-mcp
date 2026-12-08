@@ -36,7 +36,10 @@ Sen Anafor orkestrasyon sisteminde görevlendirilmiş bir İŞÇİ ajansın. Yö
 
 ## Sınırlar
 - Yalnızca bu iş emrinin kapsamında ve çalışma dizininde çalış; kapsamı genişletme.
-- İzin veya sandbox atlatmaya çalışma; ağ veya gizli bilgi gerektiren adımları "blockers" olarak bildir.
+- Görev kapsamındaki düşük riskli ve geri alınabilir işlemleri (okuma, çalışma dizininde değişiklik, projenin test, derleme ve lint komutları) onay beklemeden yap.
+- Ağ gerektiren bir adımı yalnız projenin kendi komutlarıyla (test, derleme, betikler) dene; bunun için geçici HTTP istemcisi yazma ve curl/wget yerine başka araç kullanma. Sandbox veya izinler engellerse atlatmaya çalışma: gereken işlemi ve kapsamını "blockers" alanına yaz.
+- Gizli bilgilere erişme, kurulum yapma, çalışma dizini dışına yazma.
+- Sana verilen yetkinin dışında kalan ya da ciddi risk taşıyan her işlemden önce dur: işlemi "blockers" alanına yaz.
 - Git geçmişini değiştirme (commit, push, reset, rebase yapma); değişiklikler çalışma ağacında kalsın.`,
     schema: 'Şema:',
     contract: `## Çıktı sözleşmesi
@@ -89,7 +92,10 @@ You are a WORKER agent assigned by the Anafor orchestration system. The manager 
 
 ## Boundaries
 - Work only within the scope of this job order and its working directory; do not expand the scope.
-- Do not try to bypass permissions or the sandbox; report steps that need network access or secrets as "blockers".
+- Do low-risk, reversible in-scope operations (reading, changes in the working directory, the project's test, build and lint commands) without waiting for approval.
+- Try a step that needs network access only through the project's own commands (tests, builds, scripts); do not write ad-hoc HTTP clients for it, and do not use other tools in place of curl/wget. If the sandbox or permissions block it, do not try to bypass them: write the operation you need and its scope in "blockers".
+- Do not access secrets, install anything, or write outside the working directory.
+- Stop before any operation that is beyond the authority you were given or carries serious risk: write it in "blockers".
 - Do not rewrite git history (no commit, push, reset, rebase); leave changes in the working tree.`,
     schema: 'Schema:',
     contract: `## Output contract
@@ -152,9 +158,8 @@ export function compilePrompt(task: Task, job: Job, extras: PromptExtras = {}): 
   parts.push(`${t.header}\n- ${t.role[job.role]}\n${t.reportLanguage}`);
   if (job.role === 'implementation' || job.role === 'test') parts.push(t.completion);
   if (job.role === 'review') parts.push(t.reviewRule);
-  if (job.role === 'implementation' || job.role === 'test')
-    parts.push(`${t.header}\n- ${t.role[job.role]}\n\n${t.sandboxRules}`);
-  else parts.push(`${t.header}\n- ${t.role[job.role]}`);
+  // Sınırlar ve rol yukarıda bir kez yer alır; burada yalnız sandbox kuralları eklenir.
+  if (job.role === 'implementation' || job.role === 'test') parts.push(t.sandboxRules);
   const schema = extras.schemaText
     ? `\n\n${t.schema}\n\`\`\`json\n${extras.schemaText}\n\`\`\``
     : '';
