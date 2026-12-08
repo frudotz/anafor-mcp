@@ -185,6 +185,25 @@ For long waits, start `anafor job wait <id>` with Claude Code Bash `run_in_backg
 | Clean up | `workspace_cleanup` |
 | Status | `/anafor:status` |
 
+### Trusted MCP servers
+
+In Codex jobs, an MCP server's tools are auto-approved only on the basis of a **trusted record** (#110 A1). The record is user-scoped (`~/.anafor/mcp-trust.json`). Worker guards and the OS sandbox block writes to that directory; workers cannot create or change records or widen their own permissions.
+
+```bash
+anafor ext trust probe --source-dir ~/mcp/probe --tools ping,search --roles review,analysis --yes -- node server.js
+anafor ext trusted        # records and integrity status
+anafor ext untrust probe
+```
+
+- **User only:** `ext trust` runs only in an interactive terminal and with `--yes`. The source is re-scanned with SkillSpector every time; only a clean (`SAFE`) result becomes trust, and `--accept-risk` is not accepted.
+- **Integrity, on every job:** the exact command; the SHA-256 of the executable and of file arguments; the full tree digest of the source directory (including dependencies in `node_modules` and `.venv`, and version files). If any of them changes, the record is permanently marked invalid, no approval is given (`mcp_trust_rejected` event), and `ext trust` (a re-scan) is required again. The record stays invalid even if the content is reverted.
+- **Per tool and role:** approval covers the tools listed with `--tools`, not the whole server; in Codex only these tools are visible in the session (`enabled_tools`) and approved. With `--roles`, only jobs in those roles. The bound tools are written to an `mcp_trust` event.
+- **Servers inside the project:** a server whose source is inside the project cannot be trusted (workers can change it). These servers are not unsupported: they keep working under the existing controls (the `anafor ext add-mcp` gate, `.mcp.json` protections and the provider permissions); they only get no auto-approval.
+- **Provider security is kept:** the sandbox, the approval policy and the provider's mandatory permissions do not change; no bypass flag is used. Verified with real Codex 0.174: the listed tool ran, a tool not on the list was not visible in the session.
+- **Providers:** Codex for now. The trust module is provider-neutral; translations for Claude Code (`--mcp-config` and `mcp__<server>__<tool>` permissions) and Antigravity will be added separately.
+- **Limits:** a trust record alone is not a security guarantee. A worker without an OS sandbox (cirak on Windows, Antigravity) that can write to the user directory can also change the record; `security.require_os_sandbox` closes this risk. Code a server downloads at run time (for example `npx package@latest`) is not covered by the tree digest; such commands are not suitable for a trusted record.
+- **Rollback:** `workers.codex.mcp_trust: false`.
+
 ### Codex approval policy
 
 Anafor passes `-c approval_policy="never"` to every Codex job (#110 A1). Headless `codex exec` cannot ask for approval and this is already its default; passing it explicitly stops a user setting such as `on-request` under `user_config: inherit` from causing silent denials in jobs. It does not loosen the sandbox: commands still run inside it, and an operation the sandbox blocks is still denied. `--dangerously-bypass-approvals-and-sandbox` is never used.

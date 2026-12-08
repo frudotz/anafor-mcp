@@ -187,6 +187,25 @@ Uzun işleri beklemek için Claude Code'da Bash `run_in_background` kullanarak `
 | Temizle | `workspace_cleanup` |
 | Durum | `/anafor:status` |
 
+### Güvenilir MCP sunucuları
+
+Codex işlerinde bir MCP sunucusunun araçları yalnız **güvenilir kayda** dayanarak otomatik onaylanır (#110 A1). Kayıt kullanıcı kapsamındadır (`~/.anafor/mcp-trust.json`). İşçi korumaları ve OS sandbox'ı bu dizine yazmayı engeller; işçiler kayıt oluşturamaz, değiştiremez ve kendi yetkilerini genişletemez.
+
+```bash
+anafor ext trust probe --source-dir ~/mcp/probe --tools ping,search --roles review,analysis --yes -- node server.js
+anafor ext trusted        # kayıtlar ve bütünlük durumu
+anafor ext untrust probe
+```
+
+- **Yalnız kullanıcı:** `ext trust` yalnız etkileşimli terminalde ve `--yes` ile çalışır. Kaynak her seferinde SkillSpector ile yeniden taranır; yalnız temiz (`SAFE`) sonuç güvene dönüşür, `--accept-risk` kabul edilmez.
+- **Bütünlük, her işte:** komut birebir; çalıştırılabilir dosyanın ve dosya argümanlarının SHA-256 özeti; kaynak dizinin tam ağaç özeti (bağımlılıklar `node_modules`, `.venv` ve sürüm dosyaları dahil). Biri değişirse kayıt kalıcı olarak geçersiz işaretlenir, onay verilmez (`mcp_trust_rejected` olayı) ve yeniden `ext trust` (yeniden tarama) gerekir. İçerik geri alınsa da kayıt geçersiz kalır.
+- **Araç ve rol bazında:** onay tüm sunucuya değil, `--tools` ile listelenen araçlara verilir; Codex'te oturumda yalnız bu araçlar görünür (`enabled_tools`) ve onaylıdır. `--roles` verilirse yalnız o rollerdeki işlerde. Bağlanan araçlar `mcp_trust` olayına yazılır.
+- **Proje içindeki sunucular:** kaynağı proje içinde olan sunucu güvenilir sayılamaz (işçiler değiştirebilir). Bu sunucular destek dışı değildir: mevcut denetimle (eklenti kapısı `anafor ext add-mcp`, `.mcp.json` korumaları ve sağlayıcının izinleri) çalışmaya devam eder, yalnız otomatik onay almaz.
+- **Sağlayıcı güvenliği korunur:** sandbox, onay politikası ve sağlayıcının zorunlu izinleri değişmez; atlatma bayrağı kullanılmaz. Gerçek Codex 0.174 ile doğrulandı: listelenen araç çalıştı, listede olmayan araç oturumda görünmedi.
+- **Sağlayıcılar:** şimdilik Codex. Güven modülü sağlayıcıdan bağımsızdır; Claude Code (`--mcp-config` ve `mcp__<sunucu>__<araç>` izinleri) ve Antigravity için çeviri ayrıca eklenecek.
+- **Sınırlar:** güven kaydı tek başına güvenlik garantisi değildir. OS sandbox'ı olmayan bir işçi (Windows'ta cirak, Antigravity) kullanıcı dizinine yazabilirse kaydı da değiştirebilir; `security.require_os_sandbox` bu riski kapatır. Sunucunun çalışma anında indirdiği kod (ör. `npx paket@latest`) ağaç özetine girmez; böyle komutlar güvenilir kayda uygun değildir.
+- **Geri alma:** `workers.codex.mcp_trust: false`.
+
 ### Codex onay politikası
 
 Anafor her Codex işine `-c approval_policy="never"` verir (#110 A1). Headless `codex exec` onay soramaz ve varsayılanı zaten budur; açıkça verilmesi, `user_config: inherit` ile kullanıcının `on-request` gibi bir ayarının işlerde sessiz retlere yol açmasını önler. Sandbox sınırını gevşetmez: komutlar yine sandbox içinde çalışır, sandbox'ın engellediği işlem yine reddedilir. `--dangerously-bypass-approvals-and-sandbox` kullanılmaz.

@@ -6,7 +6,12 @@ import {
   removeEntry,
   setCapability,
 } from '../extensions/registry.js';
-import { findSkillspector, type ScanResult } from '../extensions/skillspector.js';
+import { findSkillspector, scanPath, type ScanResult } from '../extensions/skillspector.js';
+import { readTrust, trustServer, trustStatus, untrustServer } from '../extensions/mcp-trust.js';
+import { projectMcpServers } from '../extensions/registry.js';
+import { interactive } from './ui.js';
+import type { Role } from '../contracts/worker-result.js';
+import { realpathSync } from 'node:fs';
 import { m } from '../i18n/index.js';
 import { readFileSync } from 'node:fs';
 import { validateProfile, type CapabilityProfile } from '../extensions/capabilities.js';
@@ -101,6 +106,66 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
       ),
       code: 0,
     };
+  }
+  if (sub === 'trusted') {
+    let real = root;
+    try {
+      real = realpathSync(root);
+    } catch {
+      // kök yok
+    }
+    const list = readTrust().filter((r) => r.project_root === real);
+    if (!list.length) return { lines: [m().ext.trustNone], code: 0 };
+    const lines = list.map((r) => {
+      const s = trustStatus(r);
+      const roles = r.roles.length ? r.roles.join(',') : '*';
+      return `${s.status === 'ok' ? '✔' : '⚠'} ${r.name.padEnd(24)} ${s.status.padEnd(11)} tools=${r.tools.join(',')} roles=${roles}${s.reason ? ` (${s.reason})` : ''}`;
+    });
+    return { lines, code: lines.some((l) => l.startsWith('⚠')) ? 1 : 0 };
+  }
+  if (sub === 'untrust') {
+    const name = rest.find((a) => !a.startsWith('--'));
+    if (!name) return { lines: [help()], code: 2 };
+    const ok = untrustServer(root, name);
+    return { lines: [ok ? m().ext.untrusted(name) : m().ext.notFound(name)], code: ok ? 0 : 1 };
+  }
+  if (sub === 'trust') {
+    // Güven kaydı yalnız kullanıcı tarafından, etkileşimli terminalde oluşur: ajanların etkileşimsiz
+    // kabukları bu komutu çalıştıramaz (#110 A1).
+    if (!interactive() || !has('yes')) return { lines: [m().ext.trustInteractive], code: 2 };
+    const name = rest.find(
+      (a, i) =>
+        !a.startsWith('--') && !['--tools', '--roles', '--source-dir'].includes(rest[i - 1] ?? ''),
+    );
+    const tools = (flag('tools') ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const roles = (flag('roles') ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean) as Role[];
+    const sourceDir = flag('source-dir');
+    if (!name || !sourceDir || !tools.length) return { lines: [help()], code: 2 };
+    const dd = rest.indexOf('--');
+    const command = dd >= 0 ? rest.slice(dd + 1) : projectMcpServers(root)[name];
+    if (!command?.length) return { lines: [m().ext.trustNoCommand(name)], code: 2 };
+    const bin = findSkillspector(loadConfig(root).extensions.skillspector_bin);
+    if (!bin) return { lines: [kurulum()], code: 2 };
+    try {
+      const rec = trustServer({
+        root,
+        name,
+        command,
+        sourceDir,
+        tools,
+        roles,
+        scanner: (d) => scanPath(bin, d),
+      });
+      return { lines: [m().ext.trusted(rec.name, rec.tools.join(', '))], code: 0 };
+    } catch (e) {
+      return { lines: [(e as Error).message], code: 1 };
+    }
   }
   if (sub === 'remove') {
     const name = rest.find((a) => !a.startsWith('--'));

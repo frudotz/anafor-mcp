@@ -25,6 +25,7 @@ import { nowIso } from '../core/ids.js';
 import { memoryContext } from '../core/memory-context.js';
 import { applyDepCache } from '../git/dep-cache.js';
 import { git } from '../git/git.js';
+import { type McpGrant, trustedGrants } from '../extensions/mcp-trust.js';
 import { compilePrompt } from '../core/prompt.js';
 import { resolveEffort } from '../core/token-profile.js';
 import { recordMemoryMetric } from '../governance/memory.js';
@@ -282,6 +283,21 @@ ${r.stderr ?? ''}`,
     job.workspaceMode !== 'readonly';
   if (networkRequested)
     store.appendEvent(job.id, 'network', networkApplied ? 'enabled' : 'requested-not-applied');
+  // Güvenilir MCP kaydı (#110 A1): yalnız kullanıcı kapsamlı, her işte yeniden doğrulanan kayıtlar;
+  // onay listelenen araçlara ve rollere. Değişen kayıt geçersiz sayılır ve kaydedilir.
+  let mcpGrants: McpGrant[] = [];
+  if (adapter.capabilities().mcpTrust && config.workers[job.worker]?.mcp_trust !== false) {
+    const t = trustedGrants(store.paths.root, job.role, opts.env ?? process.env);
+    mcpGrants = t.grants;
+    if (t.grants.length)
+      store.appendEvent(
+        job.id,
+        'mcp_trust',
+        t.grants.map((g) => `${g.name}: ${g.tools.join(', ')}`).join(' | '),
+      );
+    for (const r of t.rejected)
+      store.appendEvent(job.id, 'mcp_trust_rejected', `${r.name}: ${r.reason}`);
+  }
   // K4 (#110 A1): salt okunur inceleme ve analiz işine doğrulama komutları (yerel anahtarla). Testler
   // incelenen işçinin yazdığı kodu çalıştırır: yalnız OS sandbox'ı altında çalışan işçilere verilir.
   const verifyCommands = verifyEligible(config, job, adapter.capabilities())
@@ -314,6 +330,7 @@ ${r.stderr ?? ''}`,
     sandbox:
       job.workspaceMode === 'readonly' ? ('read-only' as const) : ('workspace-write' as const),
     network: networkApplied,
+    mcpGrants: mcpGrants.length ? mcpGrants : undefined,
     verifyCommands: verifyCommands.length ? verifyCommands : undefined,
     timeoutMs: job.timeoutS * 1000,
     resumeSessionRef: job.sessionRef ?? undefined,
