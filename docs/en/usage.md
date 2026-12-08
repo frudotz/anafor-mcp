@@ -196,6 +196,17 @@ For a job that needs network, the manager adds `network: true` to the `job_dispa
 
 In the Windows sandbox a network block appears as `EACCES`, so `anafor metrics` counts it in the `sandbox` class.
 
+### Verification commands in review
+
+`review.verify_commands: true` (#110 A1, K4) gives read-only review and analysis jobs the project verification commands: `test_command`, and the `test`, `lint`, `typecheck` and `format:check` scripts in package.json. `build` and `check` are not given, because they write build output. The switch is off by default and can only be turned on from `.anafor/config.json`; a tracked `anafor.config.json` cannot turn it on.
+
+- **Only under an OS sandbox:** tests run code written by the worker under review. So the commands are given only to workers with an active OS sandbox: Codex, and cirak with `os_sandbox` active. cirak on Windows and Antigravity do not get them, and they are not listed in their job order.
+- **cirak:** the commands are added as exact permission rules (`Bash(npm test)`, `PowerShell(npm test)`). Commands with shell metacharacters, quotes or wildcards are left out. Write tools stay forbidden. Verified with real Claude Code: the exact command runs, `npm test -- --extra` is denied.
+- **Writes:** test frameworks can write snapshots, coverage reports or caches. The workspace's git status and file digests are compared before and after the job; changed files are written to a `verify_writes` event and to the job's warnings.
+- **Record:** a `verify_commands` event per job, and `verify=on` in the `runtime_config` event only for eligible jobs, so `anafor metrics --by config` separates jobs with and without it.
+
+The default will be decided by the A1 benchmark.
+
 ### Job states
 
 `queued → starting → running → validating → needs_review → approved → merged`

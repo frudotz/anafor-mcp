@@ -13,7 +13,16 @@ export type DirectorMode = 'enforce' | 'warn' | 'off';
 export type RoutingMode = 'static' | 'adaptive';
 
 export interface AnaforConfig {
-  review: { require_for: 'standard' | 'deep' | 'none'; worker: string; model: string };
+  review: {
+    require_for: 'standard' | 'deep' | 'none';
+    worker: string;
+    model: string;
+    /**
+     * K4 (#110 A1): salt okunur inceleme ve analiz işlerine projenin tanınmış doğrulama komutları
+     * (yazmayanlar) verilir. Varsayılan kapalı; benchmark sonrası karar verilir.
+     */
+    verify_commands?: boolean;
+  };
   /** Statusline'da limitleri gösterilecek işçiler. */
   statusline: { workers: string[] };
   /** Yönetici modunda Claude'un doğrudan düzenleme yapması: engelle / uyar / serbest. */
@@ -113,7 +122,7 @@ export function canonicalWorkerId(id: string): string {
 }
 
 export const DEFAULT_CONFIG: AnaforConfig = {
-  review: { require_for: 'standard', worker: 'cirak', model: 'sonnet' },
+  review: { require_for: 'standard', worker: 'cirak', model: 'sonnet', verify_commands: false },
   statusline: { workers: ['codex'] },
   director_mode: 'enforce',
   allow_paths: [
@@ -202,6 +211,9 @@ export function loadConfig(root: string): AnaforConfig {
     local.workers?.antigravity?.enabled !== true
   )
     warnOnce('agy-project-enable', m().adapters.projectAntigravityEnableIgnored);
+  // K4 doğrulama komutları da yalnız yerel yapılandırmadan açılır: depo içeriği açamaz.
+  if (project.review?.verify_commands === true && trusted.review?.verify_commands !== true)
+    warnOnce('verify-project-enable', m().adapters.projectVerifyIgnored);
   for (const cfg of [local, project]) {
     if (cfg.workers?.['claude-lite'])
       cfg.workers.cirak = { ...cfg.workers['claude-lite'], ...cfg.workers.cirak };
@@ -240,7 +252,12 @@ export function loadConfig(root: string): AnaforConfig {
     ...DEFAULT_CONFIG,
     ...local,
     ...project,
-    review: { ...DEFAULT_CONFIG.review, ...local.review, ...project.review },
+    review: {
+      ...DEFAULT_CONFIG.review,
+      ...local.review,
+      ...project.review,
+      verify_commands: trusted.review?.verify_commands === true,
+    },
     statusline: { workers: ['codex'], ...local.statusline, ...project.statusline },
     workers,
     capacity: { ...DEFAULT_CAPACITY, ...local.capacity, ...project.capacity },

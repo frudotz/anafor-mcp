@@ -618,6 +618,8 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
       '.anafor/config.json git tarafından izleniyor, bu yüzden depo içeriği sayılıyor: Antigravity açma, agy ikilisi ve komut izinleri ile user_config inherit bu dosyadan alınmaz. İzlemeyi kaldırın (git rm --cached .anafor/config.json).',
     projectAntigravityEnableIgnored:
       'anafor.config.json içindeki workers.antigravity.enabled yok sayıldı; Antigravity yalnız .anafor/config.json içinden açılır.',
+    projectVerifyIgnored:
+      'anafor.config.json içindeki review.verify_commands yok sayıldı; doğrulama komutları yalnız .anafor/config.json içinden açılır.',
     agyMissing: 'agy kurulu değil',
     opencodeModel: 'workers.opencode.model ayarlanmalı (provider/model)',
     opencodeAnthropic:
@@ -776,6 +778,8 @@ PR açarken açıklamanın sonuna şu atıf satırını ekle: ${'<img src="https
     worktreeFailed: (e: string) => `Worktree oluşturulamadı: ${e}`,
     networkUnsupported: (w: string) =>
       `${w} işe özgü ağ iznini uygulayamıyor; network isteği bu işte etkisiz. Ağ gerekiyorsa Codex'e verin.`,
+    verifyWrites: (files: string) =>
+      `verify_commands: inceleme sırasında çalışma alanında değişen dosyalar: ${files}`,
     networkReadonly: (w: string) =>
       `${w}: salt okunur çalışma alanında işe özgü ağ izni uygulanmaz; network isteği bu işte etkisiz.`,
     dirtyShared: (n: number) =>

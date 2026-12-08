@@ -294,6 +294,38 @@ export function generateScanEvidence(
   };
 }
 
+/**
+ * Doğrulama betikleri (K4). Amaçları gereği çıktı üretmezler; build ve check derleme çıktısı yazdığı
+ * için alınmaz. Test çerçeveleri yine de snapshot ya da önbellek yazabilir: yazımlar iş sonunda
+ * tespit edilir (run-job). Testler projenin kodunu çalıştırır; sınır, işçinin OS sandbox'ıdır.
+ */
+const READ_ONLY_SCRIPTS = ['test', 'lint', 'typecheck', 'format:check'] as const;
+
+/**
+ * Salt okunur işler için tanınmış doğrulama komutları (K4, #110 A1): `test_command` ve
+ * package.json'daki yazmayan betikler. Komutlar birebir verilir (ek argüman yok).
+ */
+export function verificationCommands(cwd: string, testCommand?: string | null): string[] {
+  const out: string[] = [];
+  if (testCommand) out.push(testCommand);
+  const pkg = join(cwd, 'package.json');
+  if (existsSync(pkg)) {
+    try {
+      const j = JSON.parse(readFileSync(pkg, 'utf8')) as { scripts?: Record<string, unknown> };
+      for (const name of READ_ONLY_SCRIPTS) {
+        if (typeof j.scripts?.[name] !== 'string') continue;
+        out.push(name === 'test' ? 'npm test' : `npm run ${name}`);
+      }
+    } catch {
+      // bozuk package.json: komut yok
+    }
+  }
+  return [...new Set(out)].filter((c) => SAFE_COMMAND.test(c));
+}
+
+/** Birebir izin kuralına uygun komut: kabuk metakarakteri, tırnak ve joker yok. */
+export const SAFE_COMMAND = /^[\w:@./ -]+$/;
+
 /** Projede bir test komutu tahmin eder (package.json test betiği). */
 export function detectTestCommand(cwd: string): string | null {
   const pkg = join(cwd, 'package.json');
