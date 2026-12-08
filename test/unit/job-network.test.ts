@@ -7,7 +7,7 @@ import { AnaforService, inProcessLauncher } from '../../src/server/service.js';
 import { Store } from '../../src/store/store.js';
 import { tempDir } from '../helpers.js';
 
-// #105, #110 A1: işe özgü ağ izni. Varsayılan kapalı; yönetici iş başına açar.
+// #105, #110 A1: işe özgü ağ izni. Varsayılan kapalı; yönetici iş başına açar; her iş için kayıt.
 const spec = (o: Record<string, unknown> = {}) => ({
   jobId: 'j',
   taskId: 't',
@@ -20,24 +20,31 @@ const spec = (o: Record<string, unknown> = {}) => ({
   ...o,
 });
 const ctx = { artifactsDir: '.', env: {} };
-const NET = 'sandbox_workspace_write.network_access=true';
+const ON = 'sandbox_workspace_write.network_access=true';
+const OFF = 'sandbox_workspace_write.network_access=false';
 
 describe('Codex ağ argümanı', () => {
-  const codex = new CodexAdapter({ platform: 'linux' });
-  it('varsayılan kapalı; açıkken yalnız workspace-write', () => {
-    expect(codex.startArgs(spec(), ctx)).not.toContain(NET);
-    expect(codex.startArgs(spec({ network: true }), ctx)).toContain(NET);
-    expect(codex.startArgs(spec({ network: true, sandbox: 'read-only' }), ctx)).not.toContain(NET);
-    expect(codex.capabilities().network).toBe('per-job');
+  it('workspace-write: karar her zaman açık (inherit dahil); read-only: yok', () => {
+    for (const userConfig of ['isolate', 'inherit'] as const) {
+      const codex = new CodexAdapter({ platform: 'linux', userConfig });
+      expect(codex.startArgs(spec(), ctx)).toContain(OFF);
+      expect(codex.startArgs(spec({ network: true }), ctx)).toContain(ON);
+      const ro = codex.startArgs(spec({ network: true, sandbox: 'read-only' }), ctx);
+      expect(ro).not.toContain(ON);
+      expect(ro).not.toContain(OFF);
+    }
+    expect(new CodexAdapter().capabilities().network).toBe('per-job');
   });
   it('oturum devamında da korunur', () => {
+    const codex = new CodexAdapter({ platform: 'linux' });
     expect(
       codex.resumeArgs(spec({ network: true, resumeSessionRef: 's' }), ctx).join(' '),
-    ).toContain(NET);
+    ).toContain(ON);
+    expect(codex.resumeArgs(spec({ resumeSessionRef: 's' }), ctx).join(' ')).toContain(OFF);
   });
 });
 
-describe('iş emri', () => {
+describe('iş emri ve kayıt', () => {
   let t: ReturnType<typeof tempDir>;
   let store: Store;
   beforeEach(() => {
@@ -49,29 +56,31 @@ describe('iş emri', () => {
     t.cleanup();
   });
 
-  it('ağ açıkken ek kural, kapalıyken yok (iki dil, devam iş emri dahil)', () => {
+  it('ağ kuralı yalnız uygulanıyorsa (iki dil, devam iş emri dahil)', () => {
     const task = store.createTask({ title: 'T', objective: 'O' });
-    const mk = (network: boolean) =>
-      store.createJob({
-        taskId: task.id,
-        role: 'implementation',
-        worker: 'codex',
-        workspaceMode: 'shared',
-        workdir: t.dir,
-        instructions: 'I',
-        timeoutS: 30,
-        inputs: network ? { network: true } : {},
-      });
-    const on = mk(true);
-    const off = mk(false);
-    expect(compilePrompt(task, on, { lang: 'tr' })).toContain('## Ağ izni');
-    expect(compilePrompt(task, on, { lang: 'en' })).toContain('## Network access');
-    expect(compilePrompt(task, on, { lang: 'en', resumed: true })).toContain('## Network access');
-    expect(compilePrompt(task, off, { lang: 'tr' })).not.toContain('## Ağ izni');
-    expect(compilePrompt(task, off, { lang: 'en' })).not.toContain('## Network access');
+    const job = store.createJob({
+      taskId: task.id,
+      role: 'implementation',
+      worker: 'codex',
+      workspaceMode: 'shared',
+      workdir: t.dir,
+      instructions: 'I',
+      timeoutS: 30,
+      inputs: { network: true },
+    });
+    expect(compilePrompt(task, job, { lang: 'tr', network: true })).toContain('## Ağ izni');
+    expect(compilePrompt(task, job, { lang: 'en', network: true })).toContain('## Network access');
+    expect(compilePrompt(task, job, { lang: 'en', resumed: true, network: true })).toContain(
+      '## Network access',
+    );
+    // İstenmiş ama uygulanmıyor (ör. devredilen işçi): işçiye ağ açık denmez.
+    expect(compilePrompt(task, job, { lang: 'tr' })).not.toContain('## Ağ izni');
+    expect(compilePrompt(task, job, { lang: 'en', network: true })).toContain(
+      'replaces the network rule in Boundaries',
+    );
   });
 
-  it('servis: ağ kararı olay olarak kaydedilir; uygulanamıyorsa uyarı', async () => {
+  it('her iş için olay; uygulanamıyorsa uyarı', async () => {
     const fake = new FakeAdapter();
     const perJob: WorkerAdapter = {
       id: 'netw',
@@ -85,39 +94,30 @@ describe('iş emri', () => {
     ]);
     const svc = new AnaforService(store, adapters, inProcessLauncher(adapters), 'fake');
     const task = svc.taskCreate({ title: 'n', objective: 'x' });
-    const a = await svc.jobDispatch({
-      taskId: task.task_id,
-      role: 'implementation',
-      instructions: '[fake:ok]',
-      worker: 'fake',
-      inputs: { network: true },
-    });
-    expect(a.warnings.join(' ')).toMatch(/network|ağ/i);
-    expect(store.listEvents(a.job_id).find((e) => e.type === 'network')?.summary).toBe(
-      'requested-not-applied',
-    );
-    await svc.jobWait([a.job_id], 30);
-    const b = await svc.jobDispatch({
-      taskId: task.task_id,
-      role: 'implementation',
-      instructions: '[fake:ok]',
-      worker: 'netw',
-      workspace: 'shared',
-      inputs: { network: true },
-    });
-    expect(store.listEvents(b.job_id).find((e) => e.type === 'network')?.summary).toBe('enabled');
-    await svc.jobWait([b.job_id], 30);
-    const c = await svc.jobDispatch({
-      taskId: task.task_id,
-      role: 'analysis',
-      instructions: '[fake:ok]',
-      worker: 'netw',
-      workspace: 'readonly',
-      inputs: { network: true },
-    });
-    expect(store.listEvents(c.job_id).find((e) => e.type === 'network')?.summary).toBe(
-      'requested-not-applied',
-    );
-    await svc.jobWait([c.job_id], 30);
+    const run = async (
+      worker: string,
+      workspace: 'shared' | 'readonly',
+      role: 'implementation' | 'analysis' = 'implementation',
+    ) => {
+      const d = await svc.jobDispatch({
+        taskId: task.task_id,
+        role,
+        instructions: '[fake:ok]',
+        worker,
+        workspace,
+        inputs: { network: true },
+      });
+      await svc.jobWait([d.job_id], 30);
+      const ev = store.listEvents(d.job_id).find((e) => e.type === 'network')?.summary;
+      return { d, ev };
+    };
+    const a = await run('fake', 'shared');
+    expect(a.d.warnings.join(' ')).toMatch(/network|ağ/i);
+    expect(a.ev).toBe('requested-not-applied');
+    const b = await run('netw', 'shared');
+    expect(b.ev).toBe('enabled');
+    const c = await run('netw', 'readonly', 'analysis');
+    expect(c.ev).toBe('requested-not-applied');
+    expect(c.d.warnings.join(' ')).toMatch(/network|ağ/i);
   });
 });

@@ -569,11 +569,13 @@ export class CodexAdapter implements WorkerAdapter {
     return args;
   }
 
-  /** İşe özgü ağ izni (#105): yalnız workspace-write sandbox'ında, yönetici açtıysa. */
+  /**
+   * İşe özgü ağ izni (#105): workspace-write sandbox'ında karar HER ZAMAN açıkça verilir, böylece
+   * `user_config: inherit` ile kullanıcının `network_access = true` ayarı örtük olarak işlemez.
+   */
   networkArgs(job: JobSpec): string[] {
-    return job.network && job.sandbox === 'workspace-write'
-      ? ['-c', 'sandbox_workspace_write.network_access=true']
-      : [];
+    if (job.sandbox !== 'workspace-write') return [];
+    return ['-c', `sandbox_workspace_write.network_access=${job.network === true}`];
   }
 
   resume(job: JobSpec, ctx: JobContext): RunHandle {

@@ -187,10 +187,11 @@ For long waits, start `anafor job wait <id>` with Claude Code Bash `run_in_backg
 
 ### Per-job network access
 
-Worker network access is off by default. For a job that needs network, the manager adds `network: true` to the `job_dispatch` call (#105). The decision is written to the job's `network` event: `enabled` or `requested-not-applied`.
+For a job that needs network, the manager adds `network: true` to the `job_dispatch` call (#105). The decision is written for every job, while it runs, to its `network` event: `enabled` or `requested-not-applied`. Failover, correction and auto-continue jobs inherit the request; the decision is made again for that job's worker and workspace and recorded. The network rule is added to the job order only when network is actually on.
 
-- **Codex:** applied in a writable workspace (`shared`, `worktree`) with `sandbox_workspace_write.network_access=true`, and kept when the session is resumed. Verified on Windows under the elevated sandbox: `EACCES` when off, `HTTP 200` when on.
-- **Read-only workspace, and workers without per-job network control (cirak, Antigravity):** the request is not applied; `job_dispatch` returns a warning.
+- **Codex:** network is off by default. In a writable workspace (`shared`, `worktree`) the decision is always passed explicitly (`sandbox_workspace_write.network_access=true` or `false`), so with `user_config: inherit` the user's own `network_access` setting does not apply implicitly. It is kept when the session is resumed. Verified on Windows under the elevated sandbox: `EACCES` when off, `HTTP 200` when on.
+- **cirak and Antigravity:** Anafor does not control these workers' network access; it depends on their own sandbox and allowed tools. On Windows cirak has no OS sandbox and its allowed tools (for example `npm`, `npx`, `node`) can reach the network; Antigravity has no OS sandbox. A `network: true` request is not applied for these workers and `job_dispatch` returns a warning.
+- **Read-only workspace:** the request is not applied; `job_dispatch` returns a warning.
 - **Job order:** when network is on, the worker gets an extra rule: try the network operations the job order requires, write them in `blockers` if they are blocked, do not send repository contents, secrets or credentials to external services, and do not install anything unless the job order asks for it.
 
 In the Windows sandbox a network block appears as `EACCES`, so `anafor metrics` counts it in the `sandbox` class.

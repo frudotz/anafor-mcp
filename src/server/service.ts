@@ -915,9 +915,9 @@ export class AnaforService {
     }
     if (job.inputs.network === true) {
       // #105: ağ kararı kayıt altında; uygulanamıyorsa yöneticiye söylenir.
+      // Olay iş çalışırken (runJob) yazılır; burada yalnız yöneticiye uyarı.
       const caps = adapter.capabilities();
       const applied = caps.network === 'per-job' && workspace !== 'readonly';
-      this.store.appendEvent(job.id, 'network', applied ? 'enabled' : 'requested-not-applied');
       if (!applied)
         warnings.push(
           workspace === 'readonly'
