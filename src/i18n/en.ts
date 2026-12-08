@@ -15,6 +15,8 @@ usage:
                           environment, project and worker checks (--json: for AI agents)
   anafor permissions [--workers] [--days N] [--json]
                           show permission denials and narrow allow suggestions
+  anafor metrics [--cohort historical|current|all] [--json]
+                          cross-provider worker metrics (completion, quality, M3, duration, tokens)
   anafor update [--check] download the latest release, verify SHA-256, install, refresh plugin
   anafor mcp [dir]        start the MCP server on stdio
   anafor migrate [dir]    copy legacy .orchestrator/ state into .anafor/ (source untouched)
@@ -172,6 +174,22 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
       `Claude limit ${percent}%; bring work to a safe point and avoid starting large work.`,
     limitWarning: (percent: number) =>
       `Claude limit ${percent}%. Before starting large or lengthy work, briefly warn the user about the remaining limit and ask for confirmation; if the user agrees, continue normally. No warning is needed for small tasks.`,
+  },
+  metrics: {
+    none: 'No finished jobs to measure.',
+    badCohort: '--cohort must be historical, current or all.',
+    header: (c: string) =>
+      `Worker metrics (cohort: ${c}; median duration and tokens; interventions per 10 jobs; M3 event shows measured jobs in parentheses):`,
+    jobs: (n: number) => `${n} jobs`,
+    completion: 'completion',
+    acceptance: 'acceptance',
+    changes: 'changes requested',
+    autoCheck: 'auto check',
+    event: 'event',
+    declared: 'declared',
+    duration: 'duration',
+    tokens: 'tokens in/out',
+    interventions: 'interventions',
   },
   permissions: {
     badDays: '--days must be a non-negative number (0 = all history).',

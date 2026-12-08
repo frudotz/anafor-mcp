@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import { ANAFOR_VERSION } from '../version.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
 import { newId, nowIso } from '../core/ids.js';
 import { ensureProjectDirs, projectPaths, type ProjectPaths } from '../core/paths.js';
@@ -335,6 +336,9 @@ export class Store {
         now,
         now,
       );
+    // Ölçüm kohortu (#110, #122): bu olayı olan işler `current` kohortta sayılır. İş oluşturulurken
+    // yazılır; böylece runner'a hiç ulaşmayan (başlatma hatası, yetim) işler de kohorta girer.
+    this.appendEvent(id, 'runtime', `anafor ${ANAFOR_VERSION} metrics=1`);
     return this.mustGetJob(id);
   }
 

@@ -13,6 +13,8 @@ kullanım:
                           ortam, proje ve işçi kontrolü (--json: yapay zekâ ajanları için)
   anafor permissions [--workers] [--days N] [--json]
                           izin retlerini ve dar allow önerilerini gösterir
+  anafor metrics [--cohort historical|current|all] [--json]
+                          sağlayıcılar arası işçi metrikleri (tamamlanma, kalite, M3, süre, token)
   anafor update [--check] son sürümü indirir, SHA256 doğrular, kurar ve plugin'i yeniler
   anafor mcp [dizin]      MCP sunucusunu stdio üzerinde başlatır
   anafor migrate [dizin]  eski .orchestrator/ durumunu .anafor/'a kopyalar (kaynak değişmez)
@@ -170,6 +172,22 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
       `Claude limiti %${percent}; işi güvenli noktaya getir, büyük iş başlatma.`,
     limitWarning: (percent: number) =>
       `Claude limiti %${percent}. Büyük veya uzun bir işe başlamadan önce kullanıcıyı kalan limit konusunda kısaca uyar ve onayını iste; kullanıcı onaylarsa normal şekilde devam et. Küçük işler için uyarıya gerek yok.`,
+  },
+  metrics: {
+    none: 'Ölçülecek bitmiş iş yok.',
+    badCohort: '--cohort historical, current ya da all olmalı.',
+    header: (c: string) =>
+      `İşçi metrikleri (kohort: ${c}; medyan süre ve token; müdahale 10 iş başına; M3 olay parantezinde ölçülen iş):`,
+    jobs: (n: number) => `${n} iş`,
+    completion: 'tamamlanma',
+    acceptance: 'kabul',
+    changes: 'düzeltme isteği',
+    autoCheck: 'otomatik kontrol',
+    event: 'olay',
+    declared: 'beyan',
+    duration: 'süre',
+    tokens: 'token girdi/çıktı',
+    interventions: 'müdahale',
   },
   permissions: {
     badDays: '--days negatif olmayan bir sayı olmalı (0 = tüm geçmiş).',
