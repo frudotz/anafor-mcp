@@ -289,6 +289,10 @@ ${r.stderr ?? ''}`,
   } catch (e) {
     return fail(`Başlatma hatası: ${(e as Error).message}`);
   }
+  // Eklenti paketi kapısı (#109): işçide kapatılan izinli paketler bildirilir.
+  const disabledBundles = (adapter as { lastDisabledBundles?: string[] }).lastDisabledBundles;
+  if (disabledBundles?.length)
+    store.appendEvent(job.id, 'warning', m().gate.bundleDisabled(disabledBundles.join(', ')));
 
   if (
     !tryTransition(() =>

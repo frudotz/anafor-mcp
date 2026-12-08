@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { bundleStatus, installedClaudeBundles } from '../extensions/bundles.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -111,6 +112,8 @@ export interface ClaudeLiteOptions {
   osSandbox?: CirakOsSandbox;
   /** Testler için platform. */
   platform?: NodeJS.Platform;
+  /** Eklenti paketi kapısı (#109): izinli paketler yalnız taranmış ve değişmemişse açılır. */
+  bundleGate?: boolean;
 }
 
 export type CirakOsSandbox = 'auto' | 'required' | 'off';
@@ -202,6 +205,7 @@ export class CirakAdapter implements WorkerAdapter {
     this.hookEntry = opts.hookEntry;
     this.osSandbox = opts.osSandbox ?? 'auto';
     this.platform = opts.platform ?? process.platform;
+    this.bundleGate = opts.bundleGate ?? true;
   }
 
   private readonly osSandbox: CirakOsSandbox;
@@ -240,6 +244,10 @@ export class CirakAdapter implements WorkerAdapter {
     };
   }
 
+  private readonly bundleGate: boolean;
+  /** Son oturum ayarında kapatılan izinli paketler (uyarı için). */
+  lastDisabledBundles: string[] = [];
+
   /**
    * `isolate` modunda oturumluk ayar (#107). Kullanıcının ayar dosyalarına hiç yazılmaz.
    *  - Kullanıcı ve proje ayarındaki etkin eklentiler (izin listesi hariç) bu oturum için kapatılır.
@@ -261,8 +269,23 @@ export class CirakAdapter implements WorkerAdapter {
       join(workdir, '.claude', 'settings.local.json'),
     ]);
     const enabledPlugins: Record<string, boolean> = {};
+    // İzinli paketler de taranmamış ya da değişmişse kapatılır (fail-closed, #109).
+    const allowed = new Set(this.plugins.filter((id) => !id.endsWith('@builtin')));
+    const disabled: string[] = [];
+    if (this.bundleGate && [...allowed].some((id) => enabled.includes(id))) {
+      const installed = new Map(installedClaudeBundles(configDir).map((b) => [b.id, b]));
+      for (const id of allowed) {
+        if (!enabled.includes(id)) continue;
+        const b = installed.get(id);
+        if (!b || bundleStatus(b) !== 'ok') {
+          allowed.delete(id);
+          disabled.push(id);
+        }
+      }
+    }
+    this.lastDisabledBundles = disabled;
     for (const id of [...enabled, ...DISABLED_BUILTIN_PLUGINS]) {
-      if (this.plugins.includes(id)) continue;
+      if (allowed.has(id) || (id.endsWith('@builtin') && this.plugins.includes(id))) continue;
       enabledPlugins[id] = false;
     }
     const sandbox = this.sandboxSettings();

@@ -1,3 +1,4 @@
+import { bundleFields, installedClaudeBundles } from './bundles.js';
 import { spawnSync } from 'node:child_process';
 import {
   cpSync,
@@ -134,7 +135,7 @@ function scanWith(o: GateOptions, path: string): ScanResult {
 
 function entryFrom(
   name: string,
-  kind: 'skill' | 'mcp',
+  kind: 'skill' | 'mcp' | 'bundle',
   scope: ExtensionScope,
   source: string,
   sha256: string,
@@ -209,6 +210,47 @@ export function addSkill(
   } finally {
     fetched.cleanup();
   }
+}
+
+/**
+ * Kurulu bir eklenti paketini (#109) yerinde tarar ve geçerse kullanıcı kaydına yazar. Özet
+ * taramadan önce ve sonra alınır; tarama sırasında içerik değiştiyse kayıt yapılmaz.
+ */
+export function adoptBundle(id: string, o: GateOptions & { configDir?: string }): GateOutcome {
+  const b = installedClaudeBundles(o.configDir).find((x) => x.id === id);
+  if (!b) return { status: 'error', name: id, reason: m().gate.bundleMissing(id) };
+  let before: ReturnType<typeof bundleFields>;
+  try {
+    before = bundleFields(b);
+  } catch (e) {
+    return { status: 'error', name: id, reason: (e as Error).message };
+  }
+  const scan = scanWith(o, b.path);
+  const d = decideGate(scan, !!o.acceptRisk);
+  if (d.action !== 'allow')
+    return {
+      status: d.action === 'block' ? 'blocked' : 'needs-ack',
+      name: id,
+      reason: d.reason,
+      scan,
+    };
+  let after: ReturnType<typeof bundleFields> | null = null;
+  try {
+    after = bundleFields(b);
+  } catch {
+    after = null;
+  }
+  if (!after || after.sha256 !== before.sha256)
+    return { status: 'error', name: id, reason: m().gate.bundleChanged(id), scan };
+  upsertEntry(
+    '',
+    {
+      ...entryFrom(id, 'bundle', 'user', b.path, before.sha256, scan as never, d.decision),
+      ...before,
+    },
+    o.env,
+  );
+  return { status: 'installed', name: id, reason: d.reason, scan, dest: b.path };
 }
 
 /** Zaten kurulu bir skill'i yerinde tarar ve geçerse kaydeder. */

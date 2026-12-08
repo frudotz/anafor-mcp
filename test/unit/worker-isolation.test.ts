@@ -64,6 +64,8 @@ describe('cirak eklenti yalıtımı', () => {
       claudeConfigDir: home,
       plugins: ['keep@vetted-local'],
       hookEntry: '/x/dist/cli/hook.js',
+      // Paket kapısı ayrı test edilir (bundles.test.ts).
+      bundleGate: false,
     });
     const s = settingsArg(a.args(job(t.dir)))!;
     expect(s.enabledPlugins).toEqual({

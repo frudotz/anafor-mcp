@@ -17,9 +17,18 @@ export interface ExtensionsConfig {
   enforce: EnforceMode;
   /** SkillSpector ikilisi (boşsa ~/.anafor/tools/skillspector veya PATH). */
   skillspector_bin: string | null;
+  /**
+   * Eklenti paketleri (#109): `enforce` (varsayılan) işçide taranmamış ya da değişmiş paketi
+   * kapatır; `off` paket kayıtlarını yok sayar. Kullanıcının kendi oturumuna dokunulmaz.
+   */
+  bundles?: 'enforce' | 'off';
 }
 
-export const DEFAULT_EXTENSIONS: ExtensionsConfig = { enforce: 'block', skillspector_bin: null };
+export const DEFAULT_EXTENSIONS: ExtensionsConfig = {
+  enforce: 'block',
+  skillspector_bin: null,
+  bundles: 'enforce',
+};
 
 const INSTALL_PATTERNS: [RegExp, string][] = [
   [/\bclaude\s+plugins?\s+(install|i|marketplace\s+add)\b/i, 'claude plugin install'],

@@ -417,12 +417,14 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
     needsAck: 'onay gerekiyor',
     error: 'hata',
     help: `kullanım:
-  anafor ext check                        kurulu skill/MCP'lerin tarama ve kayıt durumu
+  anafor ext check [--deep]               kurulu skill, MCP ve eklenti paketlerinin tarama ve kayıt durumu
   anafor ext list                         kayıtlı eklentiler
   anafor ext add <dizin|git-url> [--path alt/dizin] [--name ad] [--user] [--accept-risk]
                                           skill'i SkillSpector ile tarar, geçerse kurar
   anafor ext add-mcp <ad> --source <dizin|git-url> [--accept-risk] -- <komut> [arg…]
                                           MCP sunucusunun kaynağını tarar, geçerse .mcp.json'a ekler
+  anafor ext adopt-bundle <ad@marketplace> [--accept-risk]
+                                          kurulu Claude Code eklenti paketini tarar ve kaydeder
   anafor ext adopt <ad> [--user] [--accept-risk]
                                           zaten kurulu bir skill'i yerinde tarar ve kaydeder
   anafor ext remove <ad> [--user] [--mcp] kaydı siler (dosyalara dokunmaz)
@@ -437,6 +439,12 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
   },
 
   gate: {
+    bundleMissing: (id: string) =>
+      `Kurulu eklenti paketi bulunamadı: ${id} (Claude Code plugins/installed_plugins.json).`,
+    bundleChanged: (id: string) =>
+      `Paket tarama sırasında değişti, kaydedilmedi: ${id}. Yeniden deneyin.`,
+    bundleDisabled: (ids: string) =>
+      `İşçide kapatılan eklenti paketleri (taranmamış ya da değişmiş): ${ids}. Kullanıcı \`anafor ext adopt-bundle <ad>\` ile tarayıp kaydedebilir.`,
     scanFailed: (e: string) => `tarama başarısız (fail-closed): ${e}`,
     label: (score: number, severity: string, rec: string) => `skor ${score} ${severity} ${rec}`,
     blocked: (label: string) => `${label}: kurulamaz`,
@@ -517,7 +525,7 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
     awaitingReview: (id: string, worker: string, role: string) =>
       `- inceleme bekliyor: ${id} (${worker}, ${role})`,
     extBlocked: (n: number, list: string) =>
-      `⚠ Eklenti kapısı: ${n} skill/MCP taranmamış veya değişmiş (${list}); çağrıları engellenir. Kullanıcı: anafor ext check`,
+      `⚠ Eklenti kapısı: ${n} skill/MCP/eklenti paketi taranmamış veya değişmiş (${list}); skill ve MCP çağrıları engellenir, paketler işçide kapalı kalır. Kullanıcı: anafor ext check`,
   },
 
   setupLib: {

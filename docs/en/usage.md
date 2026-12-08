@@ -410,6 +410,13 @@ anafor ext list
 
 If the files change later, the extension will not run until it is rescanned. For MCP servers, if the command in `.mcp.json` differs from the recorded one, the server is still blocked.
 
+**Plugin bundles (#109).** Claude Code marketplace plugins carry skills, agents, hooks and MCP servers. `anafor ext adopt-bundle <name@marketplace>` scans an installed bundle in place and, if it passes, records it in the user registry as `kind: bundle` (content digest, quick digest, version, component counts). If the content changes during the scan, nothing is recorded.
+
+- **Worker (cirak):** a bundle kept enabled with `workers.cirak.plugins` is only loaded if it is registered and unchanged; an unscanned or changed bundle is disabled for that session and a warning is added to the job events (fail-closed). The Codex worker already disables plugins in isolate mode.
+- **User session:** left untouched. `anafor ext check` reports every bundle; session start and `anafor doctor` report only bundles kept enabled for workers.
+- **Checking:** each job compares a quick digest (path, size, modification time); if it differs, the full content digest is computed. `anafor ext check --deep` also catches content changes that kept the modification time.
+- **Off switch:** `extensions.bundles: "off"` turns the bundle gate off. Claude Code built-in (`@builtin`) plugins are out of scope.
+
 **Enforcement** is done by the PreToolUse hook and is independent of the manager mode. Setting: `extensions.enforce`; values `block` (default), `warn` and `off`.
 - The `Skill` tool invoking an unregistered or modified local skill (`.claude/skills`, `~/.claude/skills`) is blocked.
 - Tools of an unregistered server in the project's `.mcp.json` are blocked.

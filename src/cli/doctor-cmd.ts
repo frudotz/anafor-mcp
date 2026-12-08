@@ -1,6 +1,7 @@
 import { tmpdir } from 'node:os';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { describeDiff, verifyProtected } from '../governance/protected-state.js';
+import { workerBundleIds } from '../extensions/bundles.js';
 import { spawnSync } from 'node:child_process';
 import { defaultAdapters } from '../adapters/registry.js';
 import { findAnaforRoot, loadConfig } from '../core/config.js';
@@ -173,7 +174,9 @@ export async function collectChecks(dir: string, spin = true): Promise<Check[]> 
         : chk('JOBS_OK', 'Proje', 'ok', t.last24, t.failedJobs(n)),
     );
     if (cfg.extensions.enforce !== 'off') {
-      const bad = checkExtensions(proj).filter((e) => e.status !== 'ok');
+      const bad = checkExtensions(proj, {
+        bundles: cfg.extensions.bundles === 'off' ? [] : workerBundleIds(cfg),
+      }).filter((e) => e.status !== 'ok');
       out.push(
         bad.length
           ? chk(

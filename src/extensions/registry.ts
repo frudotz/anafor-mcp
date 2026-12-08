@@ -11,13 +11,14 @@ import {
 import { homedir } from 'node:os';
 import { join, relative } from 'node:path';
 import { anaforHome } from '../limits/limits.js';
+import { bundleStatus, installedClaudeBundles } from './bundles.js';
 
 /**
  * Eklenti kaydı (F23). Taramadan geçen her skill/MCP içerik özetiyle kaydedilir; özet
  * değişirse eklenti yeniden taranmadan çalışmaz. Proje kapsamı: `.anafor/extensions.json`,
  * kullanıcı kapsamı: `~/.anafor/extensions.json`.
  */
-export type ExtensionKind = 'skill' | 'mcp';
+export type ExtensionKind = 'skill' | 'mcp' | 'bundle';
 export type ExtensionScope = 'project' | 'user';
 
 export interface ExtensionEntry {
@@ -35,6 +36,11 @@ export interface ExtensionEntry {
   scanned_at: string;
   /** MCP: .mcp.json'a yazılan komut (değişirse yeniden tarama gerekir). */
   command?: string[];
+  /** Paket (#109): hızlı özet (yol + boyut + mtime), sürüm, sağlayıcı, bileşen sayımı. */
+  quick_digest?: string;
+  version?: string;
+  provider?: string;
+  components?: { skills: number; agents: number; commands: number; hooks: boolean; mcp: boolean };
 }
 
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv']);
@@ -172,7 +178,15 @@ export function mcpStatus(
 /** Kurulu tüm skill ve proje MCP sunucularının kayıt durumu. */
 export function checkExtensions(
   root: string,
-  opts: { home?: string; env?: NodeJS.ProcessEnv } = {},
+  opts: {
+    home?: string;
+    env?: NodeJS.ProcessEnv;
+    /** Eklenti paketleri (#109): `all`, yalnız verilen kimlikler ya da hiçbiri (varsayılan). */
+    bundles?: 'all' | string[];
+    /** Paketlerde tam içerik özeti karşılaştır. */
+    deep?: boolean;
+    configDir?: string;
+  } = {},
 ): ExtFinding[] {
   const out: ExtFinding[] = [];
   const dirs = skillDirs(root, opts.home);
@@ -199,6 +213,19 @@ export function checkExtensions(
       path: join(root, '.mcp.json'),
       status: mcpStatus(root, name, cmd, opts.env),
     });
+  }
+  if (opts.bundles) {
+    const want = opts.bundles;
+    for (const b of installedClaudeBundles(opts.configDir)) {
+      if (want !== 'all' && !want.includes(b.id)) continue;
+      out.push({
+        name: b.id,
+        kind: 'bundle',
+        scope: 'user',
+        path: b.path,
+        status: bundleStatus(b, opts.env, opts.deep),
+      });
+    }
   }
   return out;
 }
