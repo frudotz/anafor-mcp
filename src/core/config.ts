@@ -3,9 +3,8 @@ import { DEFAULT_CAPACITY, type CapacityConfig } from '../capacity/capacity.js';
 import { DEFAULT_EXTENSIONS, type ExtensionsConfig } from '../extensions/guard.js';
 import type { DepCacheConfig } from '../git/dep-cache.js';
 import type { EffortSetting, TokenProfile } from './token-profile.js';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { m } from '../i18n/index.js';
 import { warnOnce } from './warn-once.js';
 
@@ -237,26 +236,5 @@ export function loadConfig(root: string): AnaforConfig {
   return result;
 }
 
-/** Başlangıç dizininden yukarı doğru `.anafor/` içeren ilk dizini bulur. */
-export function findAnaforRoot(start: string, home = homedir()): string | null {
-  let dir = resolve(start);
-  // Ev dizinindeki ~/.anafor kullanıcı düzeyi veridir (limitler), proje değildir.
-  const homeNorm = resolve(home).toLowerCase();
-  for (;;) {
-    // Ev dizinine gelince dur: ev dizini proje değildir, üstü de aranmaz.
-    if (dir.toLowerCase() === homeNorm) return null;
-    const candidate = join(dir, '.anafor');
-    if (existsSync(candidate) && statSync(candidate).isDirectory()) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-}
-
-/** Shared project-root precedence for MCP, hooks, and CLI. */
-export function resolveProjectRoot(env: NodeJS.ProcessEnv = process.env, cwd = process.cwd()) {
-  if (env.ANAFOR_PROJECT_ROOT) return { root: resolve(env.ANAFOR_PROJECT_ROOT), initialized: true };
-  const start = env.CLAUDE_PROJECT_DIR ?? cwd;
-  const found = findAnaforRoot(start);
-  return found ? { root: found, initialized: true } : { root: resolve(start), initialized: false };
-}
+// Hook'ların hafif yolu için ayrı modülde (#111); geriye uyumluluk için buradan da dışa aktarılır.
+export { findAnaforRoot, resolveProjectRoot } from './project-root.js';

@@ -7,8 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { defaultAdapters } from '../adapters/registry.js';
 import { migrateFromOrchestrator, migrateWorkerConfigs } from '../governance/migrate.js';
 import { ensurePolicy } from '../governance/policy.js';
-import { runPreToolUse } from '../hooks/director.js';
-import { runSessionStart } from '../hooks/session-start.js';
 import { startServer } from '../server/main.js';
 import { Store } from '../store/store.js';
 import { ANAFOR_VERSION, SOURCE_NOTICE } from '../version.js';
@@ -29,8 +27,6 @@ import { runDoctor } from './doctor-cmd.js';
 import { runLoopCommand } from './loop-cmd.js';
 import { recoverEnabled, recoverTrigger } from '../loop/recover.js';
 import { healthSignals, loopStatusText, statusLine, statuslineWorkers } from './health.js';
-import { runUserPromptSubmit } from '../hooks/user-prompt-submit.js';
-import { recordPermissionDenied } from '../hooks/permission-denied.js';
 import { collectPermissionReport, formatPermissionReport } from './permissions-cmd.js';
 import {
   availableUpdate,
@@ -603,22 +599,7 @@ ${SOURCE_NOTICE}`);
     console.log(m().help(ANAFOR_VERSION));
 }
 
-/** Claude Code hook'ları. Hata durumunda iş akışını kilitlememek için sessizce izin verir. */
+/** Claude Code hook'ları (eski komut satırı; yeni kurulumlar `dist/cli/hook.js` kullanır). */
 async function hook(event: string): Promise<void> {
-  const chunks: Buffer[] = [];
-  for await (const c of process.stdin) chunks.push(c as Buffer);
-  try {
-    const input = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<
-      string,
-      unknown
-    >;
-    let out = '';
-    if (event === 'pre-tool-use') out = runPreToolUse(input);
-    else if (event === 'session-start') out = runSessionStart(input as { cwd?: string });
-    else if (event === 'user-prompt-submit') out = runUserPromptSubmit(input as { cwd?: string });
-    else if (event === 'permission-denied') recordPermissionDenied(input);
-    if (out) process.stdout.write(out);
-  } catch (e) {
-    process.stderr.write(`[anafor hook] ${(e as Error).message}\n`);
-  }
+  await (await import('../hooks/entry.js')).runHookProcess(event);
 }

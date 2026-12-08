@@ -68,7 +68,8 @@ export function buildUserPlugin(env?: NodeJS.ProcessEnv): {
   const marketplaceDir = join(anaforHome(env), 'marketplace');
   const pluginDir = join(marketplaceDir, 'plugins', 'anafor');
   const node = process.execPath;
-  const cli = dist('cli/main.js');
+  // Hook'lar hafif giriş noktasını kullanır (#111); `main.js hook <olay>` geriye uyumlu kalır.
+  const hookCli = dist('cli/hook.js');
   const server = dist('server/main.js');
   mkdirSync(join(pluginDir, '.claude-plugin'), { recursive: true });
   mkdirSync(join(pluginDir, 'hooks'), { recursive: true });
@@ -87,7 +88,7 @@ export function buildUserPlugin(env?: NodeJS.ProcessEnv): {
   );
   const hook = (event: string) => ({
     type: 'command',
-    command: `${q(node)} ${q(cli)} hook ${event}`,
+    command: `${q(node)} ${q(hookCli)} ${event}`,
     timeout: 10,
   });
   writeFileSync(
