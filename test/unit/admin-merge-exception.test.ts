@@ -141,6 +141,8 @@ describe('yönetici birleştirme istisnası', () => {
       { max_unresolved_severity: undefined },
       { max_unresolved_severity: 'critical' },
       { max_unresolved_severity: 'HIGH' },
+      { max_unresolved_severity: 'toString' },
+      { max_unresolved_severity: 'constructor' },
       { base_branches: undefined },
       { repository: '' },
       { bypass: 'status_checks' },

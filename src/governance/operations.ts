@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
 import type {
@@ -231,7 +231,7 @@ export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext):
     typeof ex.repository !== 'string' ||
     !ex.repository.includes('/') ||
     !Array.isArray(ex.base_branches) ||
-    !(ex.max_unresolved_severity in ALLOWED_POLICY_SEVERITY) ||
+    !Object.hasOwn(ALLOWED_POLICY_SEVERITY, ex.max_unresolved_severity) ||
     ex.bypass !== 'required_human_review';
   if (malformed)
     return [
@@ -262,7 +262,7 @@ export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext):
     r.push('İnceleme son commit üzerinde yapılmadı; değişiklikten sonra inceleme tekrarlanmalı.');
 
   const sev = input.unresolved_max_severity;
-  if (!sev || !(sev in SEVERITY_RANK))
+  if (!sev || !Object.hasOwn(SEVERITY_RANK, sev))
     r.push('Çözülmemiş bulguların en yüksek seviyesi belirtilmeli.');
   else if (
     SEVERITY_RANK[sev] >= SEVERITY_RANK.high ||
@@ -285,7 +285,16 @@ function reviewEvidenceReasons(root: string, input: OperationInput): string[] {
   const p = input.independent_review_evidence;
   if (!evidenceOk(root, p)) return ['Bağımsız inceleme kanıtı proje içinde bir dosya olmalı.'];
   const abs = isAbsolute(p!) ? p! : resolve(root, p!);
-  const same = (q?: string) => !blank(q) && resolve(root, q!) === abs;
+  const key = (f: string) => {
+    let r = resolve(root, f);
+    try {
+      r = realpathSync(r);
+    } catch {
+      // yoksa çözülmüş yol kullanılır
+    }
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  const same = (q?: string) => !blank(q) && key(q!) === key(abs);
   if (same(input.test_evidence) || same(input.sensitive_scan_evidence))
     return ['İnceleme kanıtı test veya tarama kanıtından ayrı bir dosya olmalı.'];
   const text = readFileSync(abs, 'utf8').toLowerCase();
@@ -328,7 +337,7 @@ export function recordOperation(
       !evidenceOk(ctx.root, input.test_evidence) ||
       !evidenceOk(ctx.root, input.independent_review_evidence) ||
       !sev ||
-      !(sev in ALLOWED_POLICY_SEVERITY)
+      !Object.hasOwn(ALLOWED_POLICY_SEVERITY, sev)
     )
       throw new Error(
         'Yönetici birleştirme kaydı gerekçe, inceleyici, incelenen commit, mevcut inceleme ve test kanıtı ile en fazla medium bulgu seviyesi gerektirir',
