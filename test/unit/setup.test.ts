@@ -52,8 +52,8 @@ describe('kurulum', () => {
       expect(isAbsolute(mcp.mcpServers.anafor.command)).toBe(true);
       expect(isAbsolute(mcp.mcpServers.anafor.args[0])).toBe(true);
       const hooks = JSON.parse(readFileSync(join(pluginDir, 'hooks', 'hooks.json'), 'utf8'));
-      expect(hooks.hooks.PreToolUse[0].hooks[0].command).toMatch(/hook pre-tool-use$/);
-      expect(hooks.hooks.SessionStart[0].hooks[0].command).toMatch(/hook session-start$/);
+      expect(hooks.hooks.PreToolUse[0].hooks[0].command).toMatch(/hook\.js"? pre-tool-use$/);
+      expect(hooks.hooks.SessionStart[0].hooks[0].command).toMatch(/hook\.js"? session-start$/);
       expect(existsSync(join(pluginDir, 'commands', 'plan.md'))).toBe(true);
       const mp = JSON.parse(
         readFileSync(join(marketplaceDir, '.claude-plugin', 'marketplace.json'), 'utf8'),

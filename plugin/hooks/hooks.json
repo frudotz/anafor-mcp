@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../dist/cli/main.js\" hook pre-tool-use",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../dist/cli/hook.js\" pre-tool-use",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../dist/cli/main.js\" hook session-start",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../dist/cli/hook.js\" session-start",
             "timeout": 10
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../dist/cli/main.js\" hook user-prompt-submit",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../dist/cli/hook.js\" user-prompt-submit",
             "timeout": 5
           }
         ]
@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../dist/cli/main.js\" hook permission-denied",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/../dist/cli/hook.js\" permission-denied",
             "timeout": 5
           }
         ]

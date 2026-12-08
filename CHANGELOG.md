@@ -5,6 +5,7 @@ Biçim: [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) · Sürümleme:
 ## [Yayımlanmamış]
 
 - Yönetici kancası paket yöneticisi değişikliklerini tutarlı engeller; doğrulanmış güncellemeler kurulum betiklerini devre dışı bırakır, sürüm paketi üretim bağımlılıklarını içerir.
+- Hook'lar hafif giriş noktası `dist/cli/hook.js` ile çalışır: araç çağrısı başına gecikme ~460 ms'den erken dönüşte ~50 ms'ye, karar yolunda ~75 ms'ye indi (Windows, Node 24). Eski `main.js hook <olay>` komutu çalışmaya devam eder; yeni komut `anafor setup` ile kurulur (#111).
 
 ## [0.10.0] - 2026-11-20
 
