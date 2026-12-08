@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { warnOnce } from '../core/warn-once.js';
 import { runLineProcess } from './process.js';
 import { m } from '../i18n/index.js';
 import type {
@@ -211,9 +212,14 @@ function parseTomlString(source: string): string | null {
 export function codexUserSkillFiles(
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
+  workdir?: string,
 ): string[] {
+  // Ev dizini bir git deposuysa (ör. dotfiles) ve iş onun içinde çalışıyorsa `~/.agents/skills`
+  // projenin skill dizinidir (Codex depo köküne kadar tarar): kapatılmaz.
+  const rel = workdir ? relative(resolve(home), resolve(workdir)) : '..';
+  const homeIsProject = !rel.startsWith('..') && !isAbsolute(rel) && existsSync(join(home, '.git'));
   const dirs = [
-    join(home, '.agents', 'skills'),
+    ...(homeIsProject ? [] : [join(home, '.agents', 'skills')]),
     join(env.CODEX_HOME || join(home, '.codex'), 'skills'),
   ];
   const files: string[] = [];
@@ -235,8 +241,36 @@ export function codexUserSkillFiles(
 
 /** `skills.config` girdisi: verilen SKILL.md dosyalarını bu oturum için kapatır (yola göre). */
 export function skillsDisableConfig(files: string[]): string {
-  const entries = files.map((f) => `{path=${JSON.stringify(f)},enabled=false}`);
-  return `skills.config=[${entries.join(',')}]`;
+  return skillsDisableConfigWithin(files).arg;
+}
+
+/**
+ * Windows'ta npm `.cmd` kabuğu cmd.exe üzerinden çalışır: komut satırı en fazla 8191 karakter.
+ * Diğer argümanlara pay bırakılarak `skills.config` bu bütçeyle sınırlandırılır.
+ */
+export const SKILLS_CONFIG_BUDGET = 6000;
+
+/**
+ * `skills.config` argümanı ve dışarıda kalan dosyalar. cmd.exe'nin genişlettiği `%` ve `!`
+ * içeren yollar güvenle aktarılamaz; bütçeyi aşan girişler de atlanır. Atlananlar açık kalır.
+ */
+export function skillsDisableConfigWithin(
+  files: string[],
+  budget = SKILLS_CONFIG_BUDGET,
+): { arg: string; omitted: string[] } {
+  const entries: string[] = [];
+  const omitted: string[] = [];
+  let len = 'skills.config=[]'.length;
+  for (const f of files) {
+    const e = `{path=${JSON.stringify(f)},enabled=false}`;
+    if (/[%!\u007f]/.test(f) || len + e.length + 1 > budget) {
+      omitted.push(f);
+      continue;
+    }
+    entries.push(e);
+    len += e.length + 1;
+  }
+  return { arg: `skills.config=[${entries.join(',')}]`, omitted };
 }
 
 export function readCodexUserConfig(env: NodeJS.ProcessEnv = process.env): CodexUserConfig {
@@ -383,7 +417,7 @@ export class CodexAdapter implements WorkerAdapter {
       'read-only',
       '--skip-git-repo-check',
       ...(this.userConfig !== 'inherit'
-        ? ['--ignore-user-config', ...this.isolationArgs(process.env)]
+        ? ['--ignore-user-config', ...this.isolationArgs(process.env, workdir)]
         : []),
       ...this.sandboxArgs(),
       '-',
@@ -499,7 +533,7 @@ export class CodexAdapter implements WorkerAdapter {
       job.sandbox,
       '--skip-git-repo-check',
       ...(this.userConfig !== 'inherit' ? ['--ignore-user-config'] : []),
-      ...(this.userConfig !== 'inherit' ? this.isolationArgs(ctx.env) : []),
+      ...(this.userConfig !== 'inherit' ? this.isolationArgs(ctx.env, job.workdir) : []),
       ...this.inheritedSafeConfigArgs(job, ctx),
       ...this.sandboxArgs(),
       ...this.tuningArgs(job),
@@ -521,7 +555,7 @@ export class CodexAdapter implements WorkerAdapter {
       'resume',
       job.resumeSessionRef,
       ...(this.userConfig !== 'inherit' ? ['--ignore-user-config'] : []),
-      ...(this.userConfig !== 'inherit' ? this.isolationArgs(ctx.env) : []),
+      ...(this.userConfig !== 'inherit' ? this.isolationArgs(ctx.env, job.workdir) : []),
       ...this.inheritedSafeConfigArgs(job, ctx),
       '--json',
       '--output-schema',
@@ -553,8 +587,14 @@ export class CodexAdapter implements WorkerAdapter {
     return args;
   }
 
-  private isolationArgs(env: NodeJS.ProcessEnv): string[] {
-    const userSkills = codexUserSkillFiles(env, this.homeDir);
+  private isolationArgs(env: NodeJS.ProcessEnv, workdir?: string): string[] {
+    const userSkills = codexUserSkillFiles(env, this.homeDir, workdir);
+    const disable = skillsDisableConfigWithin(userSkills);
+    if (disable.omitted.length)
+      warnOnce(
+        `codex-skills-omitted:${disable.omitted.length}`,
+        `[anafor] codex: ${disable.omitted.length} user skill(s) could not be disabled for workers (command-line budget or unsafe characters); they stay visible.`,
+      );
     return [
       '-c',
       'features.apps=false',
@@ -567,7 +607,7 @@ export class CodexAdapter implements WorkerAdapter {
       'skills.bundled.enabled=false',
       '-c',
       'features.plugins=false',
-      ...(userSkills.length ? ['-c', skillsDisableConfig(userSkills)] : []),
+      ...(userSkills.length > disable.omitted.length ? ['-c', disable.arg] : []),
     ];
   }
 

@@ -6,6 +6,8 @@ import {
   CodexAdapter,
   codexUserSkillFiles,
   skillsDisableConfig,
+  skillsDisableConfigWithin,
+  SKILLS_CONFIG_BUDGET,
 } from '../../src/adapters/codex.js';
 
 // #112: isolate modunda Codex işçisi yalnız projenin kendi skill'lerini görür.
@@ -83,5 +85,56 @@ describe('Codex skill yalıtımı', () => {
     expect(args).not.toContain('skills.bundled.enabled=false');
     expect(args).not.toContain('features.plugins=false');
     expect(args.some((a) => a.startsWith('skills.config='))).toBe(false);
+  });
+
+  it('özel karakterli yollar geçerli TOML üretir; %, ! ve DEL içerenler atlanır', () => {
+    const files = [
+      'C:/Users/Ali Veli/.agents/skills/a "b"/SKILL.md',
+      'C:/Users/Çağrı/.agents/skills/ğüş/SKILL.md',
+      'C:/x/%PATH%/SKILL.md',
+      'C:/x/bang!/SKILL.md',
+    ];
+    const r = skillsDisableConfigWithin(files);
+    expect(r.omitted).toEqual([files[2], files[3]]);
+    expect(r.arg).toBe(
+      'skills.config=[{path="C:/Users/Ali Veli/.agents/skills/a \\"b\\"/SKILL.md",enabled=false},' +
+        '{path="C:/Users/Çağrı/.agents/skills/ğüş/SKILL.md",enabled=false}]',
+    );
+  });
+
+  it('çok sayıda skill: argüman bütçeyi aşmaz, fazlası atlanır ve uyarılır', () => {
+    const files = Array.from(
+      { length: 200 },
+      (_, i) => `C:/Users/someone/.agents/skills/skill-number-${i}/SKILL.md`,
+    );
+    const r = skillsDisableConfigWithin(files);
+    expect(r.arg.length).toBeLessThanOrEqual(SKILLS_CONFIG_BUDGET);
+    expect(r.omitted.length).toBeGreaterThan(0);
+    expect(r.omitted.length).toBeLessThan(200);
+    for (let i = 0; i < 200; i++)
+      mkdirSync(join(home, '.agents', 'skills', `s${i}`), { recursive: true });
+    for (let i = 0; i < 200; i++)
+      writeFileSync(join(home, '.agents', 'skills', `s${i}`, 'SKILL.md'), 'x');
+    const args = new CodexAdapter({ homeDir: home }).startArgs(job, {
+      artifactsDir: '.',
+      env: { CODEX_HOME: codexHome },
+    });
+    const cfg = args.find((a) => a.startsWith('skills.config='))!;
+    expect(cfg.length).toBeLessThanOrEqual(SKILLS_CONFIG_BUDGET);
+  });
+
+  it('ev dizini depo ve iş onun içindeyse ~/.agents/skills projenin skill’idir, kapatılmaz', () => {
+    const work = join(home, 'proj');
+    mkdirSync(work);
+    // Ev dizini depo değilken kapatılır.
+    expect(
+      codexUserSkillFiles({ CODEX_HOME: codexHome }, home, work).some((f) =>
+        f.includes('/.agents/skills/'),
+      ),
+    ).toBe(true);
+    mkdirSync(join(home, '.git'));
+    const files = codexUserSkillFiles({ CODEX_HOME: codexHome }, home, work);
+    expect(files.some((f) => f.includes('/.agents/skills/'))).toBe(false);
+    expect(files.some((f) => f.includes('my-skill'))).toBe(true);
   });
 });
