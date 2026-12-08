@@ -11,6 +11,7 @@ import {
 import { adoptBundle } from '../../src/extensions/gate.js';
 import { checkExtensions, readRegistry } from '../../src/extensions/registry.js';
 import type { ScanResult } from '../../src/extensions/skillspector.js';
+import { decideWorker } from '../../src/hooks/worker-guard.js';
 import { tempDir } from '../helpers.js';
 
 // #109 (ADR-0023): eklenti paketlerinin SkillSpector kapısı; işçide fail-closed.
@@ -50,7 +51,6 @@ describe('eklenti paketleri', () => {
         version: 2,
         plugins: {
           [ID]: [{ scope: 'user', installPath: pkg, version: '1.0.0' }],
-          'x@builtin': [{ installPath: pkg }],
           'gone@m': [{ installPath: join(t.dir, 'nope') }],
         },
       }),
@@ -65,7 +65,7 @@ describe('eklenti paketleri', () => {
     return { calls, scanner: (p: string) => (calls.push(p), r) };
   };
 
-  it('kurulu paketler: yerleşik ve dizini olmayanlar atlanır', () => {
+  it('kurulu paketler: dizini olmayanlar atlanır', () => {
     expect(installedClaudeBundles(home).map((b) => b.id)).toEqual([ID]);
   });
 
@@ -110,11 +110,58 @@ describe('eklenti paketleri', () => {
     const f = join(pkg, 'skills', 's1', 'SKILL.md');
     writeFileSync(f, '# s2\n'); // aynı boyut
     utimesSync(f, 1_000_000_000, 1_000_000_000);
-    expect(quickDigest(pkg)).toBe(readRegistry('user', '', env)[0]!.quick_digest);
+    expect(quickDigest(pkg)).toBe(readRegistry('user', '', env)[0]!.installs![0]!.quick_digest);
     expect(bundleStatus(b, env)).toBe('ok');
     expect(bundleStatus(b, env, true)).toBe('changed');
     writeFileSync(join(pkg, 'new.md'), 'x');
     expect(bundleStatus(b, env)).toBe('changed');
+  });
+
+  it('node_modules içeriği de özete girer', () => {
+    mkdirSync(join(pkg, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(pkg, 'node_modules', 'x', 'index.js'), 'ok');
+    adoptBundle(ID, { bin: 'x', configDir: home, env, scanner: () => safe });
+    const b = installedClaudeBundles(home)[0]!;
+    writeFileSync(join(pkg, 'node_modules', 'x', 'index.js'), 'kötü');
+    expect(bundleStatus(b, env)).toBe('changed');
+  });
+
+  it('birden çok kurulum: kaydedilmemiş ikinci kurulum paketi kapatır; adopt ikisini de tarar', () => {
+    adoptBundle(ID, { bin: 'x', configDir: home, env, scanner: () => safe });
+    const pkg2 = join(home, 'plugins', 'cache', 'vetted-local', 'keep', '2.0.0');
+    mkdirSync(pkg2, { recursive: true });
+    writeFileSync(join(pkg2, 'README.md'), 'v2');
+    writeFileSync(
+      join(home, 'plugins', 'installed_plugins.json'),
+      JSON.stringify({
+        version: 2,
+        plugins: {
+          [ID]: [
+            { scope: 'user', installPath: pkg, version: '1.0.0' },
+            { scope: 'project', installPath: pkg2, version: '2.0.0' },
+          ],
+        },
+      }),
+    );
+    const b = installedClaudeBundles(home)[0]!;
+    expect(b.installs).toHaveLength(2);
+    expect(bundleStatus(b, env)).toBe('changed');
+    const s = scanCounter(safe);
+    adoptBundle(ID, { bin: 'x', configDir: home, env, scanner: s.scanner });
+    expect(s.calls).toEqual([pkg, pkg2]);
+    expect(bundleStatus(b, env)).toBe('ok');
+  });
+
+  it('eklenti dizini dışındaki kurulum yolu kabul edilmez', () => {
+    const out = join(t.dir, 'elsewhere');
+    mkdirSync(out, { recursive: true });
+    writeFileSync(
+      join(home, 'plugins', 'installed_plugins.json'),
+      JSON.stringify({ version: 2, plugins: { [ID]: [{ installPath: out }] } }),
+    );
+    const r = adoptBundle(ID, { bin: 'x', configDir: home, env, scanner: () => safe });
+    expect(r.status).toBe('error');
+    expect(installedClaudeBundles(home)[0]!.outside).toBe(true);
   });
 
   it('check: all tüm paketleri, liste yalnız verilenleri raporlar', () => {
@@ -165,5 +212,42 @@ describe('eklenti paketleri', () => {
       if (prev === undefined) delete process.env.ANAFOR_HOME;
       else process.env.ANAFOR_HOME = prev;
     }
+  });
+});
+
+describe('işçi koruması: paket kaydı ve eklenti dizini (#109)', () => {
+  const t = tempDir();
+  const root = t.dir;
+  const workdir = join(root, '.anafor', 'worktrees', 'j');
+  mkdirSync(workdir, { recursive: true });
+  const ctx = {
+    root,
+    workdir,
+    home: join(root, 'home'),
+    env: { ANAFOR_HOME: join(root, 'home', '.anafor') } as NodeJS.ProcessEnv,
+    config: { extensions: { enforce: 'block' as const, skillspector_bin: null } },
+  };
+  const bash = (command: string) => ({ cwd: workdir, tool_name: 'Bash', tool_input: { command } });
+  const write = (file_path: string) => ({
+    cwd: workdir,
+    tool_name: 'Write',
+    tool_input: { file_path, content: 'x' },
+  });
+
+  it('ext kayıt komutları işçide engellenir', () => {
+    for (const c of ['anafor ext adopt-bundle a@b', 'anafor ext adopt s', 'anafor ext remove s'])
+      expect(decideWorker(bash(c), ctx)?.action).toBe('deny');
+    expect(decideWorker(bash('anafor ext check'), ctx)?.action ?? 'allow').not.toBe('deny');
+  });
+
+  it('kullanıcı Anafor dizini ve Claude eklenti dizini yazılamaz', () => {
+    expect(decideWorker(write(join(root, 'home', '.anafor', 'extensions.json')), ctx)?.action).toBe(
+      'deny',
+    );
+    expect(
+      decideWorker(write(join(root, 'home', '.claude', 'plugins', 'cache', 'a.js')), ctx)?.action,
+    ).toBe('deny');
+    expect(decideWorker(bash('echo x > ~/.claude/plugins/cache/a.js'), ctx)?.action).toBe('deny');
+    expect(decideWorker(bash('echo {} > ~/.anafor/extensions.json'), ctx)?.action).toBe('deny');
   });
 });

@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
+  renameSync,
   readFileSync,
   statSync,
   writeFileSync,
@@ -38,6 +39,8 @@ export interface ExtensionEntry {
   command?: string[];
   /** Paket (#109): hızlı özet (yol + boyut + mtime), sürüm, sağlayıcı, bileşen sayımı. */
   quick_digest?: string;
+  /** Paket (#109): kurulum başına özetler. */
+  installs?: BundleInstall[];
   version?: string;
   provider?: string;
   components?: { skills: number; agents: number; commands: number; hooks: boolean; mcp: boolean };
@@ -45,12 +48,19 @@ export interface ExtensionEntry {
 
 const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv']);
 
+/** Bir paket kurulumunun kayıtlı özetleri. */
+export interface BundleInstall {
+  path: string;
+  sha256: string;
+  quick_digest: string;
+}
+
 /** Dizin içeriğinin deterministik özeti (yol + içerik; .git vb. hariç). Sembolik bağ reddedilir. */
-export function hashTree(dir: string): string {
+export function hashTree(dir: string, skip: ReadonlySet<string> = SKIP): string {
   const h = createHash('sha256');
   const walk = (d: string) => {
     for (const name of readdirSync(d).sort()) {
-      if (SKIP.has(name)) continue;
+      if (skip.has(name)) continue;
       const p = join(d, name);
       const st = lstatSync(p, { throwIfNoEntry: false });
       if (!st) continue;
@@ -98,7 +108,10 @@ export function upsertEntry(root: string, e: ExtensionEntry, env?: NodeJS.Proces
   list.push(e);
   const f = regFile(e.scope, root, env);
   mkdirSync(join(f, '..'), { recursive: true });
-  writeFileSync(f, JSON.stringify({ extensions: list }, null, 2) + '\n');
+  // Atomik yazım: yarım dosya okunmaz.
+  const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ extensions: list }, null, 2) + '\n');
+  renameSync(tmp, f);
 }
 
 export function removeEntry(
@@ -222,7 +235,7 @@ export function checkExtensions(
         name: b.id,
         kind: 'bundle',
         scope: 'user',
-        path: b.path,
+        path: b.installs.map((i) => i.path).join(', '),
         status: bundleStatus(b, opts.env, opts.deep),
       });
     }

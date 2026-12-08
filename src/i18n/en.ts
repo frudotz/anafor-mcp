@@ -433,7 +433,7 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
                                           scan an installed Claude Code plugin bundle and register it
   anafor ext adopt <name> [--user] [--accept-risk]
                                           scan an already installed skill in place and register it
-  anafor ext remove <name> [--user] [--mcp] delete the registration (files untouched)
+  anafor ext remove <name> [--user] [--mcp|--bundle] delete the registration (files untouched)
 Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-risk (user approval).`,
     noneInstalled: 'No local skills or project MCP servers installed.',
     blockedCount: (n: number) =>

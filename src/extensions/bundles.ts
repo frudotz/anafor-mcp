@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   hashTree,
   readRegistry,
   upsertEntry,
+  type BundleInstall,
   type ExtensionEntry,
   type ExtStatus,
 } from './registry.js';
@@ -15,14 +16,22 @@ import {
  * MCP sunucusu taşır; tek tek skill'ler gibi SkillSpector kapısından geçer. Kayıt kullanıcı
  * kapsamındadır (`~/.anafor/extensions.json`, `kind: bundle`).
  *
+ * Bir paket kimliği birden çok kurulum taşıyabilir (kullanıcı ve proje kapsamı, farklı sürümler).
+ * Kimlik yalnız TÜM kurulumları kayıtlı ve değişmemişse "ok" sayılır.
+ *
  * Denetim iki kademelidir: hızlı özet (yol + boyut + mtime) eşleşirse içerik okunmaz; eşleşmezse
- * tam içerik özeti (`hashTree`) karşılaştırılır. Tam özet tutarsa hızlı özet yenilenir, tutmazsa
- * paket "değişti" sayılır ve yeniden taranana kadar işçide kapalıdır.
+ * tam içerik özeti karşılaştırılır. Paket özeti `node_modules` ve `.venv` dahil her şeyi kapsar
+ * (yalnız `.git` hariç): paketler MCP sunucularını ve hook'larını oradan çalıştırır.
+ *
+ * Sınır: hızlı özet değişiklik zamanını koruyan bir değişikliği görmez. OS sandbox'ı olmayan bir
+ * işçi bunu bilerek yapabilir; bu yüzden cirak sandbox'sız çalışırken dağıtım tam özet kullanır.
  */
 export interface InstalledBundle {
   id: string;
-  path: string;
-  version: string;
+  /** Diskte bulunan kurulumlar. */
+  installs: { path: string; version: string }[];
+  /** Eklenti dizini (`<configDir>/plugins`) dışında gösterilen kurulum yolu var mı? */
+  outside: boolean;
   provider: 'claude';
 }
 
@@ -34,30 +43,42 @@ export interface BundleComponents {
   mcp: boolean;
 }
 
-const SKIP = new Set(['.git', 'node_modules', '__pycache__', '.venv']);
+/** Paket özetinde yalnız `.git` atlanır. */
+export const BUNDLE_SKIP = new Set(['.git']);
+
+const claudeDir = (configDir?: string) =>
+  configDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+
+const inside = (base: string, p: string) => {
+  const r = relative(resolve(base), resolve(p));
+  return r !== '' && !r.startsWith('..') && !isAbsolute(r);
+};
 
 /** Claude Code'un kurulu eklenti listesi (`plugins/installed_plugins.json`, sürüm 2). */
-export function installedClaudeBundles(
-  configDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'),
-): InstalledBundle[] {
+export function installedClaudeBundles(configDir?: string): InstalledBundle[] {
+  const dir = claudeDir(configDir);
   let raw: { plugins?: Record<string, unknown> };
   try {
-    raw = JSON.parse(readFileSync(join(configDir, 'plugins', 'installed_plugins.json'), 'utf8'));
+    raw = JSON.parse(readFileSync(join(dir, 'plugins', 'installed_plugins.json'), 'utf8'));
   } catch {
     return [];
   }
   const out: InstalledBundle[] = [];
   for (const [id, v] of Object.entries(raw.plugins ?? {})) {
-    if (id.endsWith('@builtin')) continue;
-    const first = (Array.isArray(v) ? v[0] : v) as
-      { installPath?: unknown; version?: unknown } | undefined;
-    if (!first || typeof first.installPath !== 'string' || !existsSync(first.installPath)) continue;
-    out.push({
-      id,
-      path: first.installPath,
-      version: typeof first.version === 'string' ? first.version : '',
-      provider: 'claude',
-    });
+    const list = (Array.isArray(v) ? v : [v]) as (
+      { installPath?: unknown; version?: unknown } | undefined
+    )[];
+    const installs: InstalledBundle['installs'] = [];
+    let outside = false;
+    for (const e of list) {
+      if (!e || typeof e.installPath !== 'string' || !existsSync(e.installPath)) continue;
+      if (!inside(join(dir, 'plugins'), e.installPath)) outside = true;
+      installs.push({
+        path: e.installPath,
+        version: typeof e.version === 'string' ? e.version : '',
+      });
+    }
+    if (installs.length) out.push({ id, installs, outside, provider: 'claude' });
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -67,7 +88,7 @@ export function quickDigest(dir: string): string {
   const h = createHash('sha256');
   const walk = (d: string) => {
     for (const name of readdirSync(d).sort()) {
-      if (SKIP.has(name)) continue;
+      if (BUNDLE_SKIP.has(name)) continue;
       const p = join(d, name);
       const st = lstatSync(p, { throwIfNoEntry: false });
       if (!st) continue;
@@ -80,6 +101,8 @@ export function quickDigest(dir: string): string {
   walk(dir);
   return h.digest('hex');
 }
+
+const fullDigest = (dir: string) => hashTree(dir, BUNDLE_SKIP);
 
 /** Paketin bileşen sayımı (kayıt ve rapor için). */
 export function bundleComponents(dir: string): BundleComponents {
@@ -100,22 +123,33 @@ export function bundleComponents(dir: string): BundleComponents {
 const findEntry = (id: string, env?: NodeJS.ProcessEnv) =>
   readRegistry('user', '', env).find((x) => x.kind === 'bundle' && x.name === id);
 
-/** Paketin kayıt durumu. Tam özet tutup hızlı özet eskiyse hızlı özet yenilenir. */
-export function bundleStatus(
-  b: InstalledBundle,
-  env?: NodeJS.ProcessEnv,
-  /** Hızlı özet eşleşse de tam içerik özetini karşılaştır (`anafor ext check --deep`). */
-  deep = false,
-): ExtStatus {
+/** Bir kurulumun özetini önce ve sonra hızlı özetle çevreleyerek alır (arada değişirse hata). */
+function digestInstall(path: string): BundleInstall {
+  const quick = quickDigest(path);
+  const sha256 = fullDigest(path);
+  if (quickDigest(path) !== quick) throw new Error(`bundle changed while hashing: ${path}`);
+  return { path, sha256, quick_digest: quick };
+}
+
+/**
+ * Paketin kayıt durumu. Her kurulum kayıtta olmalı ve içeriği tutmalı.
+ * `full`: hızlı özet eşleşse de tam özeti karşılaştır (`ext check --deep`, sandbox'sız işçi).
+ */
+export function bundleStatus(b: InstalledBundle, env?: NodeJS.ProcessEnv, full = false): ExtStatus {
   const e = findEntry(b.id, env);
   if (!e) return 'unregistered';
+  if (b.outside) return 'changed';
+  const recorded = new Map((e.installs ?? []).map((i) => [resolve(i.path), i]));
   try {
-    const quick = quickDigest(b.path);
-    if (!deep && e.quick_digest === quick && e.source === b.path) return 'ok';
-    if (hashTree(b.path) !== e.sha256) return 'changed';
-    // Özet sırasında içerik değiştiyse hızlı özet yenilenmez.
-    if (quickDigest(b.path) !== quick) return 'changed';
-    upsertEntry('', { ...e, source: b.path, quick_digest: quick }, env);
+    for (const inst of b.installs) {
+      const r = recorded.get(resolve(inst.path));
+      if (!r) return 'changed';
+      const quick = quickDigest(inst.path);
+      if (!full && r.quick_digest === quick) continue;
+      if (fullDigest(inst.path) !== r.sha256) return 'changed';
+      if (quickDigest(inst.path) !== quick) return 'changed';
+      if (r.quick_digest !== quick) refreshQuick(b.id, inst.path, r.sha256, quick, env);
+    }
     return 'ok';
   } catch {
     return 'changed';
@@ -123,28 +157,53 @@ export function bundleStatus(
 }
 
 /**
- * Kayda yazılacak paket alanları (tarama sonucu gate tarafından eklenir). Hızlı özet tam özetten
- * önce ve sonra alınır; arada içerik değiştiyse hata verir.
+ * Hızlı özeti yeniler. Kayıt yazmadan hemen önce yeniden okunur; kayıt silinmiş ya da başka bir
+ * içerikle yeniden kaydedilmişse yazılmaz (eşzamanlı `ext remove` geri alınmaz).
  */
+function refreshQuick(
+  id: string,
+  path: string,
+  sha256: string,
+  quick: string,
+  env?: NodeJS.ProcessEnv,
+): void {
+  const e = findEntry(id, env);
+  const i = e?.installs?.find((x) => resolve(x.path) === resolve(path));
+  if (!e || !i || i.sha256 !== sha256) return;
+  upsertEntry(
+    '',
+    {
+      ...e,
+      installs: e.installs!.map((x) => (x === i ? { ...x, quick_digest: quick } : x)),
+    },
+    env,
+  );
+}
+
+/** Kayda yazılacak paket alanları: her kurulumun özeti (tarama sonucu gate tarafından eklenir). */
 export function bundleFields(
   b: InstalledBundle,
-): Pick<ExtensionEntry, 'sha256' | 'quick_digest' | 'version' | 'provider' | 'components'> {
-  const quick = quickDigest(b.path);
-  const sha256 = hashTree(b.path);
-  if (quickDigest(b.path) !== quick) throw new Error(`bundle changed while hashing: ${b.id}`);
+): Pick<ExtensionEntry, 'sha256' | 'installs' | 'version' | 'provider' | 'components'> {
+  if (b.outside) throw new Error(`install path outside the Claude Code plugin directory: ${b.id}`);
+  const installs = b.installs.map((i) => digestInstall(i.path));
   return {
-    sha256,
-    quick_digest: quick,
-    version: b.version,
+    sha256: createHash('sha256')
+      .update(installs.map((i) => i.sha256).join('\n'))
+      .digest('hex'),
+    installs,
+    version: b.installs.map((i) => i.version).join(', '),
     provider: b.provider,
-    components: bundleComponents(b.path),
+    components: bundleComponents(b.installs[0]!.path),
   };
 }
 
 /** İşçide açık kalması istenen paketler (`workers.cirak.plugins`); yalnız bunlar işçiyi etkiler. */
 export function workerBundleIds(config: {
-  workers?: Record<string, { plugins?: string[] } | undefined>;
+  workers?: Record<string, { plugins?: string[]; user_config?: string } | undefined>;
 }): string[] {
   const w = config.workers ?? {};
-  return [...new Set([...(w['claude-lite']?.plugins ?? []), ...(w.cirak?.plugins ?? [])])];
+  const cirak = { ...w['claude-lite'], ...w.cirak };
+  // `inherit` modunda paket kapısı uygulanmaz; raporlanacak işçi paketi yoktur.
+  if (cirak.user_config === 'inherit') return [];
+  return [...new Set(cirak.plugins ?? [])];
 }

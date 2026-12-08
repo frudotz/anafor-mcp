@@ -269,23 +269,26 @@ export class CirakAdapter implements WorkerAdapter {
       join(workdir, '.claude', 'settings.local.json'),
     ]);
     const enabledPlugins: Record<string, boolean> = {};
-    // İzinli paketler de taranmamış ya da değişmişse kapatılır (fail-closed, #109).
-    const allowed = new Set(this.plugins.filter((id) => !id.endsWith('@builtin')));
+    // İzinli paketler de taranmamış ya da değişmişse kapatılır (fail-closed, #109). Yerleşik
+    // eklentiler kurulu listede yer almaz; yalnız listede OLMAYAN `@builtin` kimlikleri muaftır.
+    // OS sandbox'ı garantili değilse hızlı özete güvenilmez, tam içerik özeti karşılaştırılır.
+    const allowed = new Set(this.plugins);
     const disabled: string[] = [];
-    if (this.bundleGate && [...allowed].some((id) => enabled.includes(id))) {
+    if (this.bundleGate && allowed.size) {
       const installed = new Map(installedClaudeBundles(configDir).map((b) => [b.id, b]));
-      for (const id of allowed) {
-        if (!enabled.includes(id)) continue;
+      const full = !this.osSandboxActive();
+      for (const id of [...allowed]) {
         const b = installed.get(id);
-        if (!b || bundleStatus(b) !== 'ok') {
+        if (!b && id.endsWith('@builtin')) continue;
+        if (!b || bundleStatus(b, undefined, full) !== 'ok') {
           allowed.delete(id);
           disabled.push(id);
         }
       }
     }
-    this.lastDisabledBundles = disabled;
-    for (const id of [...enabled, ...DISABLED_BUILTIN_PLUGINS]) {
-      if (allowed.has(id) || (id.endsWith('@builtin') && this.plugins.includes(id))) continue;
+    this.lastDisabledBundles = disabled.filter((id) => enabled.includes(id));
+    for (const id of [...enabled, ...DISABLED_BUILTIN_PLUGINS, ...disabled]) {
+      if (allowed.has(id)) continue;
       enabledPlugins[id] = false;
     }
     const sandbox = this.sandboxSettings();

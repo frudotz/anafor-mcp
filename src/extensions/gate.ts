@@ -225,8 +225,14 @@ export function adoptBundle(id: string, o: GateOptions & { configDir?: string })
   } catch (e) {
     return { status: 'error', name: id, reason: (e as Error).message };
   }
-  const scan = scanWith(o, b.path);
-  const d = decideGate(scan, !!o.acceptRisk);
+  // Her kurulum ayrı taranır; ilk izin vermeyen sonuç karar verir.
+  let scan: ScanResult = scanWith(o, b.installs[0]!.path);
+  let d = decideGate(scan, !!o.acceptRisk);
+  for (const inst of b.installs.slice(1)) {
+    if (d.action !== 'allow') break;
+    scan = scanWith(o, inst.path);
+    d = decideGate(scan, !!o.acceptRisk);
+  }
   if (d.action !== 'allow')
     return {
       status: d.action === 'block' ? 'blocked' : 'needs-ack',
@@ -245,12 +251,26 @@ export function adoptBundle(id: string, o: GateOptions & { configDir?: string })
   upsertEntry(
     '',
     {
-      ...entryFrom(id, 'bundle', 'user', b.path, before.sha256, scan as never, d.decision),
+      ...entryFrom(
+        id,
+        'bundle',
+        'user',
+        b.installs.map((i) => i.path).join(', '),
+        before.sha256,
+        scan as never,
+        d.decision,
+      ),
       ...before,
     },
     o.env,
   );
-  return { status: 'installed', name: id, reason: d.reason, scan, dest: b.path };
+  return {
+    status: 'installed',
+    name: id,
+    reason: d.reason,
+    scan,
+    dest: b.installs.map((i) => i.path).join(', '),
+  };
 }
 
 /** Zaten kurulu bir skill'i yerinde tarar ve geçerse kaydeder. */

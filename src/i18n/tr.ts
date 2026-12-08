@@ -427,7 +427,7 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
                                           kurulu Claude Code eklenti paketini tarar ve kaydeder
   anafor ext adopt <ad> [--user] [--accept-risk]
                                           zaten kurulu bir skill'i yerinde tarar ve kaydeder
-  anafor ext remove <ad> [--user] [--mcp] kaydı siler (dosyalara dokunmaz)
+  anafor ext remove <ad> [--user] [--mcp|--bundle] kaydı siler (dosyalara dokunmaz)
 Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept-risk ile (kullanıcı onayı).`,
     noneInstalled: 'Kurulu yerel skill veya proje MCP sunucusu yok.',
     blockedCount: (n: number) =>
