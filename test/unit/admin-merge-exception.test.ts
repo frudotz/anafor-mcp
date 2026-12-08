@@ -10,6 +10,7 @@ import {
 } from '../../src/governance/operations.js';
 import { defaultPolicy, type OperationPolicy } from '../../src/governance/policy.js';
 import { tempDir } from '../helpers.js';
+import { fakeGh } from './gh-fake.js';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
@@ -50,6 +51,7 @@ describe('yönetici birleştirme istisnası', () => {
         created_at: new Date().toISOString(),
       } as AuthorizeContext['checkpoint'],
       lastImplementationAt: null,
+      github: fakeGh(HEAD),
     };
   });
   afterEach(() => t.cleanup());
@@ -78,6 +80,7 @@ describe('yönetici birleştirme istisnası', () => {
     independent_review_evidence: 'evidence/review.md',
     reviewed_commit: HEAD,
     unresolved_max_severity: 'low',
+    pr_number: 7,
     ...over,
   });
 

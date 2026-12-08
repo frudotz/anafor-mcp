@@ -3,6 +3,7 @@ import { appendChained } from './audit-chain.js';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
 import { auditDirFor } from '../core/audit-path.js';
+import { defaultGh, type GhRunner, verifyMergeState } from './github-verify.js';
 import type {
   FindingSeverity,
   OperationPolicy,
@@ -27,6 +28,8 @@ export interface OperationInput {
   base_branch?: string | undefined;
   commit_hash?: string | undefined;
   ci_passed?: boolean | undefined;
+  /** Yönetici birleştirmede PR numarası; durum GitHub'dan okunur (#119). */
+  pr_number?: number | undefined;
   review_completed?: boolean | undefined;
   branch_protection_satisfied?: boolean | undefined;
   post_merge_validation_plan?: string | undefined;
@@ -65,6 +68,11 @@ export interface AuthorizeContext {
   workerProcess?: boolean;
   /** Görevde kod geliştiren işçiler (uygulama ve düzeltme işleri); inceleyici bunlardan olamaz. */
   developers?: string[];
+  /**
+   * GitHub okuyucu (#119): yönetici birleştirme istisnasında beyan GitHub durumuyla karşılaştırılır.
+   * Varsayılan `gh` CLI'ı; testler sahte okuyucu verir. `false` yalnız eski birim testleri içindir.
+   */
+  github?: GhRunner | false;
 }
 
 const GIT_OPS: OperationType[] = [
@@ -273,6 +281,7 @@ export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext):
     r.push(`Çözülmemiş '${sev}' seviyesinde bulgu varken birleştirilemez.`);
 
   r.push(...reviewEvidenceReasons(ctx.root, input));
+  if (ctx.github !== false) r.push(...verifyMergeState(input, ctx.github ?? defaultGh).reasons);
   return r;
 }
 

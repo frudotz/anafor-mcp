@@ -393,6 +393,14 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
     base_branch: z.string().optional(),
     commit_hash: z.string().optional(),
     ci_passed: z.boolean().optional(),
+    pr_number: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        'PR number; required for admin_override. Anafor reads the PR, required checks and HEAD check results from GitHub (#119).',
+      ),
     review_completed: z.boolean().optional(),
     branch_protection_satisfied: z.boolean().optional(),
     post_merge_validation_plan: z.string().optional(),
