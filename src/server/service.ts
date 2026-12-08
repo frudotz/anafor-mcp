@@ -1629,6 +1629,10 @@ export class AnaforService {
           ),
         ],
         onGithubFacts: (f) => (facts = f),
+        reviewJob: (id) => {
+          const j = this.store.getJob(id);
+          return j ? { ...j, result: j.result } : null;
+        },
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
     // #134 M3: doğrulanan GitHub olguları denetim zincirine; kayıt bu HEAD'e bağlanır.

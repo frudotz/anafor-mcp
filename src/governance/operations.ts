@@ -55,6 +55,8 @@ export interface OperationInput {
   /** İncelemenin yapıldığı commit; commit_hash ile aynı olmalı. */
   reviewed_commit?: string | undefined;
   unresolved_max_severity?: FindingSeverity | undefined;
+  /** Bağımsız incelemeyi yapan Anafor inceleme işinin kimliği (#119 adım 3). */
+  review_job_id?: string | undefined;
 }
 
 export interface AuthorizeContext {
@@ -75,6 +77,8 @@ export interface AuthorizeContext {
   github?: GhRunner | false;
   /** Doğrulanan GitHub olguları (#134 M3): yetki kaydına yazılır. */
   onGithubFacts?: (facts: MergeFacts | null) => void;
+  /** İnceleme işi okuyucu (#119 adım 3): servis depodan verir. */
+  reviewJob?: (id: string) => ReviewJobView | null;
 }
 
 const GIT_OPS: OperationType[] = [
@@ -283,6 +287,7 @@ export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext):
     r.push(`Çözülmemiş '${sev}' seviyesinde bulgu varken birleştirilemez.`);
 
   r.push(...reviewEvidenceReasons(ctx.root, input));
+  r.push(...reviewJobReasons(input, ctx, ex.max_unresolved_severity));
   if (ctx.github !== false) {
     const v = verifyMergeState(input, ctx.github ?? defaultGh);
     ctx.onGithubFacts?.(v.facts);
@@ -458,4 +463,68 @@ function authorizedHead(file: string, taskId: string, hash: string): boolean {
       open = false;
   }
   return open;
+}
+
+/** İnceleme işinin karar için gereken alanları (#119 adım 3); depo türünden bağımsız. */
+export interface ReviewJobView {
+  id: string;
+  taskId: string;
+  role: string;
+  worker: string;
+  state: string;
+  baseSha: string | null;
+  result: {
+    status: string;
+    review: { level: string; findings: { severity: string }[] };
+  } | null;
+}
+
+/** İnceleme sonucu bu durumlarda tamamlanmış sayılır. */
+const REVIEW_DONE_STATES = new Set(['needs_review', 'approved', 'merged']);
+const FINDING_RANK: Record<string, number> = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
+const RANK_NAME = ['none', 'low', 'medium', 'high', 'critical'] as const;
+
+/**
+ * İnceleme bir Anafor inceleme işinden gelir (#119 adım 3): aynı görev, `review` rolü, tamamlanmış
+ * sonuç, geliştiricilerden farklı işçi, iş başladığında çalışma alanının HEAD'i = birleştirilecek
+ * commit. Çözülmemiş en yüksek seviye işin bulgularından HESAPLANIR; beyan bundan düşük olamaz.
+ */
+export function reviewJobReasons(
+  input: OperationInput,
+  ctx: AuthorizeContext,
+  maxAllowed: FindingSeverity,
+): string[] {
+  const id = (input.review_job_id ?? '').trim();
+  if (!id) return ['review_job_id gerekli: bağımsız inceleme bir Anafor inceleme işinden gelmeli.'];
+  const job = ctx.reviewJob?.(id) ?? null;
+  if (!job) return [`İnceleme işi bulunamadı: ${id}.`];
+  const r: string[] = [];
+  const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+  if (job.taskId !== input.task_id) r.push('İnceleme işi bu göreve ait değil.');
+  if (job.role !== 'review') r.push(`İş bir inceleme işi değil (${job.role}).`);
+  if (!REVIEW_DONE_STATES.has(job.state)) r.push(`İnceleme işi tamamlanmamış (${job.state}).`);
+  const res = job.result;
+  if (!res || res.status !== 'completed' || res.review.level === 'none')
+    r.push('İnceleme işinin tamamlanmış bir inceleme sonucu yok.');
+  const worker = norm(job.worker);
+  const developers = [input.actor, ...(ctx.developers ?? [])].map(norm).filter(Boolean);
+  if (developers.some((d) => worker === d || worker.startsWith(d) || d.startsWith(worker)))
+    r.push('İnceleme işini yapan işçi, kodu geliştiren veya birleştiren ajandan bağımsız olmalı.');
+  if (norm(input.reviewer) && norm(input.reviewer) !== worker)
+    r.push(`Beyan edilen inceleyici '${input.reviewer}', inceleme işinin işçisi '${job.worker}'.`);
+  const head = norm(input.commit_hash);
+  if (!/^[a-f0-9]{40}$/.test(norm(job.baseSha)) || norm(job.baseSha) !== head)
+    r.push(
+      'İnceleme işi birleştirilecek HEAD üzerinde çalışmadı; değişiklikten sonra inceleme tekrarlanmalı.',
+    );
+  if (res) {
+    const computed = Math.max(0, ...res.review.findings.map((f) => FINDING_RANK[f.severity] ?? 4));
+    const name = RANK_NAME[computed]!;
+    if (computed >= SEVERITY_RANK.high || computed > SEVERITY_RANK[maxAllowed])
+      r.push(`İnceleme işinde çözülmemiş '${name}' seviyesinde bulgu var.`);
+    const declared = input.unresolved_max_severity;
+    if (declared && SEVERITY_RANK[declared] < computed)
+      r.push(`Beyan edilen seviye '${declared}', inceleme işinden hesaplanan '${name}'.`);
+  }
+  return r;
 }

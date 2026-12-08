@@ -431,6 +431,12 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
     independent_review_evidence: z.string().optional(),
     reviewed_commit: z.string().optional(),
     unresolved_max_severity: z.enum(['none', 'low', 'medium', 'high', 'critical']).optional(),
+    review_job_id: z
+      .string()
+      .optional()
+      .describe(
+        'Anafor review job id; required for admin_override. The job must be a completed review of this task, by a worker other than the developers, started on the merged HEAD; unresolved severity is computed from its findings (#119).',
+      ),
   };
 
   registerTool(
