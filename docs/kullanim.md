@@ -337,10 +337,13 @@ Benchmark ve test çalıştırmaları `ANAFOR_AUDIT_CONTEXT=bench|test` ile dene
      - `independent_review_evidence` test ve tarama kanıtından ayrı bir proje içi dosya; incelenen commit'i ve beyan edilen seviyeyi içerir;
      - `reviewed_commit` = `commit_hash`, en az 7 onaltılık karakter (kod değiştiyse inceleme tekrarlanır);
      - `unresolved_max_severity` ≤ politika sınırı (yüksek ve kritik her zaman ret).
+     - `pr_number` (#119): Anafor PR durumunu `gh` ile kendisi okur. PR açık olmalı, çatal (fork) PR olmamalı; hedef dal ve HEAD commit'i beyanla aynı olmalı. Zorunlu kontroller koda gömülmez, deponun kural kümelerinden (yoksa dal korumasından) okunur ve her biri HEAD üzerinde `success` olmalı. Tanımlı zorunlu kontrol yoksa ya da GitHub okunamazsa ret (kapalı başarısızlık).
+     - Zorunlu kontrol bir uygulamaya (ör. GitHub Actions) sabitlenmişse yalnız o uygulamanın çalıştırmaları sayılır. Çalıştırmalar iş akışı çalıştırması (`check_suite`) başına gruplanır; her grupta en son çalıştırma esastır ve tüm gruplar başarılı olmalıdır: PR dalına eklenen aynı adlı ikinci bir iş akışı başarısızlığı gölgeleyemez, aynı iş akışının yeniden çalıştırılması ise önceki başarısızlığın yerine geçer. Bir yetki tek bir birleştirme kaydı için kullanılır. Kuyrukta ya da sürmekte olan bir yeniden çalıştırma beklemede sayılır; okunamayan (100'ü aşan) çalıştırma varsa ret.
+     - `commit_hash` tam 40 karakterlik SHA olmalı. Yetki verildiğinde doğrulanan GitHub olguları (PR, HEAD, zorunlu kontroller) zincirli denetim kaydına yazılır. Birleştirme `gh pr merge <n> --admin --match-head-commit <commit_hash>` ile yapılır; `operation_record` aynı görev için yetki verilmiş HEAD dışındaki bir commit'i kabul etmez.
 
      CI, dal koruması, `allowed_merge_branches` ve temiz checkpoint aynen geçerlidir. İşçi süreçleri (`ANAFOR_WORKER=1`) bu istisnayı kullanamaz ve kaydedemez. Bozuk bir istisna bloğu reddedilir.
 
-     **Sınır:** Anafor `gh pr merge --admin` komutunu kendisi çalıştırmaz. Bu kapı, yöneticinin beyanlarını ve kanıt dosyalarını denetleyen bir karar ve kayıt noktasıdır; GitHub tarafındaki kurallar ve sağlayıcının izin mekanizması ayrıca geçerlidir.
+     **Sınır:** Anafor `gh pr merge --admin` komutunu kendisi çalıştırmaz. Bu kapı, yöneticinin beyanlarını GitHub verisiyle karşılaştıran ve kanıt dosyalarını denetleyen bir karar ve kayıt noktasıdır; GitHub tarafındaki kurallar ve sağlayıcının izin mekanizması ayrıca geçerlidir.
      ```json
      "admin_merge_exception": {
        "enabled": true,

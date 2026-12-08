@@ -3,6 +3,7 @@ import { appendChained } from './audit-chain.js';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
 import { auditDirFor } from '../core/audit-path.js';
+import { defaultGh, type GhRunner, type MergeFacts, verifyMergeState } from './github-verify.js';
 import type {
   FindingSeverity,
   OperationPolicy,
@@ -27,6 +28,8 @@ export interface OperationInput {
   base_branch?: string | undefined;
   commit_hash?: string | undefined;
   ci_passed?: boolean | undefined;
+  /** Yönetici birleştirmede PR numarası; durum GitHub'dan okunur (#119). */
+  pr_number?: number | undefined;
   review_completed?: boolean | undefined;
   branch_protection_satisfied?: boolean | undefined;
   post_merge_validation_plan?: string | undefined;
@@ -65,6 +68,13 @@ export interface AuthorizeContext {
   workerProcess?: boolean;
   /** Görevde kod geliştiren işçiler (uygulama ve düzeltme işleri); inceleyici bunlardan olamaz. */
   developers?: string[];
+  /**
+   * GitHub okuyucu (#119): yönetici birleştirme istisnasında beyan GitHub durumuyla karşılaştırılır.
+   * Varsayılan `gh` CLI'ı; testler sahte okuyucu verir. `false` yalnız eski birim testleri içindir.
+   */
+  github?: GhRunner | false;
+  /** Doğrulanan GitHub olguları (#134 M3): yetki kaydına yazılır. */
+  onGithubFacts?: (facts: MergeFacts | null) => void;
 }
 
 const GIT_OPS: OperationType[] = [
@@ -273,6 +283,11 @@ export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext):
     r.push(`Çözülmemiş '${sev}' seviyesinde bulgu varken birleştirilemez.`);
 
   r.push(...reviewEvidenceReasons(ctx.root, input));
+  if (ctx.github !== false) {
+    const v = verifyMergeState(input, ctx.github ?? defaultGh);
+    ctx.onGithubFacts?.(v.facts);
+    r.push(...v.reasons);
+  }
   return r;
 }
 
@@ -350,6 +365,18 @@ export function recordOperation(
     throw new Error('commit/artifact hash onaltılık olmalı');
   if (input.outcome === 'succeeded' && GIT_OPS.includes(input.operation) && !hash)
     throw new Error('Başarılı git/deploy kaydı commit veya artefakt hash gerektirir');
+  const dir = auditDirFor(auditDir);
+  const file = join(dir, 'operations.jsonl');
+  // #134 M3: yönetici birleştirmesi, yetki verilen tam HEAD'e bağlıdır (`--match-head-commit`).
+  if (
+    input.outcome === 'succeeded' &&
+    input.admin_override &&
+    input.operation === 'merge' &&
+    !authorizedHead(file, input.task_id, hash ?? '')
+  )
+    throw new Error(
+      'Yönetici birleştirme kaydı, aynı görev için GitHub ile doğrulanmış yetkinin tam 40 karakterlik HEAD SHA’sını gerektirir (gh pr merge --match-head-commit <sha>).',
+    );
   const reference = input.reference?.match(/^https:\/\/[^?\s#]+/)?.[0] ?? input.reference ?? null;
   const record = {
     schema_version: 1,
@@ -359,12 +386,76 @@ export function recordOperation(
     commit_or_artifact_hash: hash,
     reference,
   };
-  const dir = auditDirFor(auditDir);
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, 'operations.jsonl');
   appendChained(file, record);
   return {
     timestamp_utc: record.timestamp_utc,
     audit_file: relative(ctx.root, file).replace(/\\/g, '/'),
   };
+}
+
+/**
+ * GitHub ile doğrulanmış yönetici birleştirme yetkisini zincirli denetim kaydına yazar (#134 M3).
+ * Sonraki `operation_record`, birleştirilen commit'in bu kayıttaki tam HEAD olduğunu denetler.
+ */
+export function recordMergeAuthorization(
+  auditDir: string,
+  input: { task_id: string; pr_number?: number | undefined; actor?: string | undefined },
+  facts: MergeFacts,
+  ctx: { projectId: string },
+): void {
+  const dir = auditDirFor(auditDir);
+  mkdirSync(dir, { recursive: true });
+  appendChained(join(dir, 'operations.jsonl'), {
+    schema_version: 1,
+    kind: 'merge-authorization',
+    project_id: ctx.projectId,
+    timestamp_utc: new Date().toISOString(),
+    task_id: input.task_id,
+    actor: input.actor ?? null,
+    github: facts,
+  });
+}
+
+/**
+ * Görev için yetki verilmiş (GitHub doğrulamalı) tam HEAD bu mu? Bir yetki tek kullanımlıktır
+ * (#134 L-a): yetkiden sonra aynı görev ve commit için başarılı yönetici birleştirme kaydı varsa ret.
+ * Zincir kurcalamayı fark edilir kılar, değiştirilemez kılmaz: kayıt dosyasına yazabilen biri sahte
+ * yetki ekleyebilir (bkz. denetim zinciri sınırları).
+ */
+function authorizedHead(file: string, taskId: string, hash: string): boolean {
+  if (!/^[a-f0-9]{40}$/.test(hash)) return false;
+  let lines: string[];
+  try {
+    lines = readFileSync(file, 'utf8').split(/\r?\n/);
+  } catch {
+    return false;
+  }
+  let open = false;
+  for (const l of lines) {
+    let r: {
+      kind?: string;
+      task_id?: string;
+      github?: { head?: string };
+      admin_override?: boolean;
+      outcome?: string;
+      operation?: string;
+      commit_or_artifact_hash?: string | null;
+    };
+    try {
+      r = JSON.parse(l);
+    } catch {
+      continue; // boş ya da bozuk satır
+    }
+    if (r.task_id !== taskId) continue;
+    if (r.kind === 'merge-authorization' && r.github?.head?.toLowerCase() === hash) open = true;
+    else if (
+      r.admin_override &&
+      r.operation === 'merge' &&
+      r.outcome === 'succeeded' &&
+      r.commit_or_artifact_hash === hash
+    )
+      open = false;
+  }
+  return open;
 }
