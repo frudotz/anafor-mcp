@@ -67,13 +67,64 @@ describe('çıktı sınıflandırması', () => {
     expect(classifyOutput('user denied permission to run command')).toEqual(['approval']);
   });
 
-  it('adım anahtarı: kabuk sarmalayıcısı atılır, bayraktan önceki en çok üç sözcük', () => {
+  it('adım anahtarı: sarmalayıcı atılır, bayraklar atlanır, bileşik komutta son parça', () => {
     const a = stepKey('shell', `"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command 'npm test'`);
     expect(a).toBe('shell:npm test');
     expect(stepKey('shell', 'npm test -- --run')).toBe(a);
     expect(stepKey('shell', "bash -lc 'npm run build'")).toBe('shell:npm run build');
+    expect(stepKey('shell', 'curl -sS https://registry.example')).not.toBe(
+      stepKey('shell', 'curl -sS http://localhost'),
+    );
+    expect(stepKey('shell', 'git -C web status')).not.toBe(stepKey('shell', 'git -C web push'));
+    expect(stepKey('shell', "bash -lc 'cd web && npm install'")).toBe('shell:npm install');
+    expect(stepKey('shell', 'npm test | tail -5')).toBe('shell:npm test');
+  });
+
+  it('npm ve Python ağ hataları', () => {
+    expect(classifyOutput('npm error code ENOTFOUND')).toEqual(['network']);
+    expect(classifyOutput('Temporary failure in name resolution')).toEqual(['network']);
   });
 });
+
+describe('dosya araçları hedefe göre ayrılır', () => {
+  const ccTool = (id: string, name: string, input: Record<string, unknown>) =>
+    JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', id, name, input }] },
+    });
+  it('cirak: başka dosyaya başarılı yazma, reddedilen yazmayı kurtarmaz', () => {
+    expect(
+      signalsFromLines('cirak', [
+        ccTool('w1', 'Write', { file_path: '/etc/x' }),
+        ccResultRaw('w1', true, "EACCES: permission denied, open '/etc/x'"),
+        ccTool('w2', 'Write', { file_path: 'src/a.ts' }),
+        ccResultRaw('w2', false, 'ok'),
+        ccTool('e1', 'Edit', { file_path: '../outside.ts' }),
+        ccResultRaw('e1', true, 'Permission to use Edit has been denied.'),
+        ccTool('e2', 'Edit', { file_path: 'src/a.ts' }),
+        ccResultRaw('e2', false, 'ok'),
+        JSON.stringify({ type: 'result', permission_denials: [{ tool_use_id: 'e1' }] }),
+      ]),
+    ).toEqual({ sandbox: 1, approval: 1 });
+  });
+
+  it('Antigravity: kurtarılmış adım reddi varken denied_actions sayılmaz', () => {
+    expect(
+      signalsFromLines('antigravity', [
+        agyStep('ERROR', 'npm test', '', 'user denied permission to run command'),
+        agyStep('DONE', 'npm test', exited(0, 'ok')),
+        JSON.stringify({ event: 'result', result: { denied_actions: ['npm test'] } }),
+      ]),
+    ).toEqual({});
+  });
+});
+
+function ccResultRaw(id: string, is_error: boolean, content: string) {
+  return JSON.stringify({
+    type: 'user',
+    message: { content: [{ type: 'tool_result', tool_use_id: id, is_error, content }] },
+  });
+}
 
 describe('sağlayıcı akışları: aynı adım modeli', () => {
   it('Codex: kurtarılan hata sayılmaz, değişen bayraklarla yeniden deneme de kurtarır', () => {

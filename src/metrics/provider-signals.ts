@@ -11,8 +11,8 @@ import { StringDecoder } from 'node:string_decoder';
  * - cirak (Claude Code): `tool_use` ↔ `tool_result` (is_error, içerik); `result.permission_denials`
  *   ilgili adımı reddedilmiş işaretler.
  * - Antigravity: `step_update` araç adımları (ERROR ya da çıktıdaki "exited with code N").
- * Adım anahtarı: araç adı + komutun ilk bayraktan önceki en çok üç sözcüğü (kabuk sarmalayıcısı
- * atılır); `npm test` ile `npm test -- --run` aynı, `npm run build` ile `npm run lint` farklıdır. `warning:` satırları yok sayılır.
+ * Adım anahtarı: komutlarda araç adı + `stepKey`; dosya ve ağ araçlarında araç adı + hedef (dosya
+ * yolu, URL). Üç sağlayıcıda aynı kural. `warning:` satırları yok sayılır.
  */
 export type SignalClass = 'sandbox' | 'network' | 'approval' | 'mcp' | 'permission';
 export type ProviderSignals = Partial<Record<SignalClass, number>>;
@@ -24,11 +24,11 @@ export const MEASURED_WORKERS: readonly string[] = ['codex', 'cirak', 'claude-li
 const OUTPUT_RULES: [SignalClass, RegExp][] = [
   [
     'sandbox',
-    /(?:Error:? |spawn |code: ')E(?:PERM|ACCES)\b|\bE(?:PERM|ACCES)[,:] |Access is denied|Erişim engellendi|read-only file system/i,
+    /(?:Error:? |spawn |code: '|\bcode )E(?:PERM|ACCES)\b|\bE(?:PERM|ACCES)[,:] |Access is denied|Erişim engellendi|read-only file system/i,
   ],
   [
     'network',
-    /(?:getaddrinfo |connect |code: '|Error: )E(?:NOTFOUND|AI_AGAIN|CONNREFUSED|CONNRESET)\b|network is unreachable|fetch failed/i,
+    /(?:getaddrinfo |connect |code: '|\bcode |Error: )E(?:NOTFOUND|AI_AGAIN|CONNREFUSED|CONNRESET)\b|network is unreachable|fetch failed|Temporary failure in name resolution|Could not resolve host/i,
   ],
   ['permission', /permission denied|operation not permitted/i],
 ];
@@ -49,7 +49,11 @@ export function classifyOutput(text: string): SignalClass[] {
   return found.includes('sandbox') ? found.filter((c) => c !== 'permission') : found;
 }
 
-/** Adım anahtarı: kabuk sarmalayıcısı atılmış komutun ilk bayraktan önceki en çok üç sözcüğü. */
+/**
+ * Komut adım anahtarı: kabuk sarmalayıcısı atılır; bileşik komutta (`&&`, `||`, `;`) son parça,
+ * boru hattında (`|`) ilk komut alınır; bayraklar atlanır, kalan en çok dört sözcük. Böylece
+ * `npm test` ile `npm test -- --run` aynı, `curl -sS <a>` ile `curl -sS <b>` farklı adımdır.
+ */
 export function stepKey(tool: string, command: string | null): string {
   if (command === null) return tool;
   let c = command.trim();
@@ -58,12 +62,27 @@ export function stepKey(tool: string, command: string | null): string {
       c,
     );
   if (wrap) c = wrap[1]!.trim().replace(/^['"]|['"]$/g, '');
-  const words: string[] = [];
-  for (const w of c.split(/\s+/)) {
-    if (w.startsWith('-') || words.length === 3) break;
-    words.push(w);
-  }
+  const seq = c.split(/&&|\|\||;/);
+  c = (seq[seq.length - 1] ?? '').split('|')[0] ?? '';
+  const words = c
+    .split(/\s+/)
+    .filter((w) => w && !w.startsWith('-'))
+    .slice(0, 4);
   return `${tool}:${words.join(' ')}`;
+}
+
+/** Dosya ve ağ araçlarının hedefi (Claude Code ve Antigravity parametre adları). */
+export function toolTarget(p: Record<string, unknown>): string {
+  const v =
+    p.file_path ??
+    p.notebook_path ??
+    p.url ??
+    p.Url ??
+    p.Path ??
+    p.path ??
+    p.TargetFile ??
+    p.pattern;
+  return typeof v === 'string' ? v : '';
 }
 
 interface StepState {
@@ -77,6 +96,7 @@ export class SignalCollector {
   private readonly pending = new Map<string, string>(); // cirak tool_use_id -> anahtar
   private readonly cirakKeys = new Map<string, string>();
   private fallbackApproval = 0;
+  private stepDenialSeen = false;
   constructor(private readonly worker: string) {}
 
   private set(s: StepState) {
@@ -124,7 +144,9 @@ export class SignalCollector {
         const name = String(c.name ?? '?');
         const key = name.startsWith('mcp__')
           ? `mcp:${name}`
-          : stepKey(name, typeof input.command === 'string' ? input.command : null);
+          : typeof input.command === 'string'
+            ? stepKey(name, input.command)
+            : `${name}:${toolTarget(input)}`;
         this.pending.set(c.id, key);
         this.cirakKeys.set(c.id, key);
       }
@@ -146,6 +168,7 @@ export class SignalCollector {
         if (c.is_error === true) {
           classes = classifyOutput(text);
           if (key.startsWith('mcp:') && !classes.length) classes = ['mcp'];
+          if (classes.includes('approval')) this.stepDenialSeen = true;
         }
         this.set({ key, classes });
       }
@@ -157,6 +180,7 @@ export class SignalCollector {
           this.fallbackApproval++;
           continue;
         }
+        this.stepDenialSeen = true;
         const cur = this.last.get(key);
         // Reddedilen adım sonradan başarıyla yeniden çalıştıysa (null) kurtarılmış sayılır.
         if (cur !== null) this.last.set(key, [...new Set([...(cur ?? []), 'approval' as const])]);
@@ -182,14 +206,15 @@ export class SignalCollector {
     const p = info.parameters ?? {};
     const cmd = p.CommandLine ?? p.Command ?? p.command;
     const name = String(s.tool_name ?? '?');
-    const target = typeof cmd === 'string' ? cmd : String(p.Path ?? p.path ?? p.TargetFile ?? '');
     const output = typeof info.output === 'string' ? info.output : '';
     const exit = /exited with code (-?\d+)/.exec(output);
     const failed = s.state === 'ERROR' || (exit !== null && Number(exit[1]) !== 0);
     const msg = [info.error?.message, output].filter((x) => typeof x === 'string').join('\n');
+    const classes = failed ? classifyOutput(msg) : null;
+    if (classes?.includes('approval')) this.stepDenialSeen = true;
     this.set({
-      key: typeof cmd === 'string' ? stepKey(name, cmd) : `${name}:${target}`,
-      classes: failed ? classifyOutput(msg) : null,
+      key: typeof cmd === 'string' ? stepKey(name, cmd) : `${name}:${toolTarget(p)}`,
+      classes,
     });
   }
 
@@ -197,7 +222,8 @@ export class SignalCollector {
     const out: ProviderSignals = {};
     for (const classes of this.last.values())
       for (const c of classes ?? []) out[c] = (out[c] ?? 0) + 1;
-    if (this.fallbackApproval && !out.approval) out.approval = this.fallbackApproval;
+    // Eşlenemeyen retler yalnız adım düzeyinde hiç ret görülmediyse (kurtarılmış olsa bile) sayılır.
+    if (this.fallbackApproval && !this.stepDenialSeen) out.approval = this.fallbackApproval;
     return out;
   }
 }
