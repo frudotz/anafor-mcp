@@ -79,15 +79,15 @@ export function defaultAdapters(
       ),
     );
   }
-  if (w.antigravity?.enabled === true && w.antigravity.accept_terms_risk === true) {
-    warnOnce('agy-disclaimer', m().adapters.agyDisclaimer);
+  if (w.antigravity?.enabled === true) {
+    warnOnce('agy-notice', m().adapters.agyNotice);
     list.push(
       new AntigravityAdapter(
         opt({
           bin: w.antigravity.bin,
           model: w.antigravity.model,
           maxConcurrency: w.antigravity.max_concurrency,
-          acknowledged: true,
+          enabled: true,
           allowedCommands: [
             ...(config?.test_command ? [config.test_command] : []),
             ...(w.antigravity.allowed_commands ?? []),
@@ -96,11 +96,6 @@ export function defaultAdapters(
       ),
     );
   }
-  if (w.antigravity?.enabled === true && w.antigravity.accept_terms_risk !== true)
-    warnOnce(
-      'agy-terms',
-      w.antigravity.acknowledge_terms ? m().adapters.agyNeedsRiskKey : m().adapters.agyTerms,
-    );
   return new Map(
     list
       .filter((a) => (a.id === 'cirak' ? cirak.enabled : w[a.id]?.enabled) !== false)

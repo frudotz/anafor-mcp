@@ -78,7 +78,7 @@ describe('agy oturumluk komut izinleri', () => {
     ({ prompt: 'İŞ', outputSchemaPath: schema, sandbox, timeoutMs: 60_000 }) as JobSpec;
   const ctx = { artifactsDir: dir } as Parameters<AntigravityAdapter['args']>[1];
   const a = new AntigravityAdapter({
-    acknowledged: true,
+    enabled: true,
     allowedCommands: ['npm test', 'npm test'],
   });
 

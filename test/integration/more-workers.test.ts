@@ -3,7 +3,12 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeAdapter } from '../../src/adapters/fake.js';
-import { AntigravityAdapter, GeminiAdapter, parseGoogleLine } from '../../src/adapters/google.js';
+import {
+  AntigravityAdapter,
+  GeminiAdapter,
+  isAllowedAgyModel,
+  parseGoogleLine,
+} from '../../src/adapters/google.js';
 import { LocalApiAdapter } from '../../src/adapters/local-api.js';
 import { OpenCodeAdapter, parseOpenCodeLine } from '../../src/adapters/opencode.js';
 import { quoteCmdArg } from '../../src/adapters/process.js';
@@ -201,16 +206,29 @@ describe('deneysel işçi ayrıştırıcıları', () => {
 });
 
 describe('politika kuralları', () => {
-  it('antigravity varsayılan kapalı ve iki anahtar olmadan kayıtlı değil', async () => {
+  it('antigravity varsayılan kapalı; enabled ile kayıtlı; yalnız gemini modelleri (ADR-0010)', async () => {
     expect(defaultAdapters({ workers: {} }).has('antigravity')).toBe(false);
     expect(
-      defaultAdapters({ workers: { antigravity: { enabled: true, acknowledge_terms: true } } }).has(
-        'antigravity',
-      ),
-    ).toBe(false);
+      defaultAdapters({ workers: { antigravity: { enabled: true } } }).has('antigravity'),
+    ).toBe(true);
     const d = await new AntigravityAdapter({}).detect();
     expect(d.available).toBe(false);
-    expect(d.reason).toContain('accept_terms_risk');
+    expect(d.reason).toContain('workers.antigravity.enabled');
+    const c = await new AntigravityAdapter({
+      enabled: true,
+      model: 'claude-opus-5-5-high',
+    }).detect();
+    expect(c).toMatchObject({ available: false });
+    expect(c.reason).toContain('claude-opus-5-5-high');
+  });
+
+  it('antigravity: sandbox doğrulanmadı (none); üçüncü taraf model işte reddedilir', () => {
+    const a = new AntigravityAdapter({ enabled: true });
+    expect(a.capabilities().sandbox).toBe('none');
+    expect(isAllowedAgyModel('gemini-4-neon-high')).toBe(true);
+    expect(isAllowedAgyModel('claude-sonnet-5-5-low')).toBe(false);
+    expect(isAllowedAgyModel('gpt-x')).toBe(false);
+    expect(isAllowedAgyModel('gemini-x --dangerously-skip-permissions')).toBe(false);
   });
 
   it('opencode yalnızca model yapılandırılınca; anthropic/* reddedilir', async () => {
@@ -280,7 +298,7 @@ describe('antigravity argümanları (agy 1.5.9 --help ile doğrulandı)', () => 
   it('şema dosya yoluyla, mod rol bazlı, print-timeout iş süresinden, izin atlatma yok', () => {
     const t = tempDir();
     try {
-      const a = new AntigravityAdapter({ acknowledged: true });
+      const a = new AntigravityAdapter({ enabled: true });
       const job = {
         jobId: 'J',
         taskId: 'T',

@@ -183,14 +183,14 @@ describe('meta profili: önerilen rol dağılımı', () => {
     expect(r.warnings.join()).toMatch(/Tek model ailesi/);
   });
 
-  it('yerel model uygulamaya konmaz; gri alan ve bilinmeyen abonelik uyarılır', () => {
+  it('yerel model uygulamaya konmaz; bilinmeyen abonelik uyarılır; Antigravity artık gri alan değil (ADR-0010)', () => {
     const r = recommend(['claude-max', 'local-gpu', 'antigravity', 'yok-boyle']);
     expect(r.routing.implementation).not.toContain('local');
     expect(r.routing.review).not.toContain('local');
     expect(r.routing.test).toContain('local');
     const w = r.warnings.join('\n');
     expect(w).toMatch(/Bilinmeyen abonelik: yok-boyle/);
-    expect(w).toMatch(/Antigravity.*gri/);
+    expect(w).not.toMatch(/Antigravity.*gri/);
   });
 
   it('Claude yoksa beyin uyarısı', () => {

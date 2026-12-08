@@ -31,7 +31,7 @@ describe('kurulum', () => {
         {
           workers: {
             codex: { enabled: true },
-            antigravity: { enabled: true, accept_terms_risk: true },
+            antigravity: { enabled: true },
           },
         },
       );

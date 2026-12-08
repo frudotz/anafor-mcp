@@ -52,7 +52,6 @@ export function enableAntigravity(root?: string): boolean {
   config.workers.antigravity = {
     ...config.workers.antigravity,
     enabled: true,
-    accept_terms_risk: true,
   };
   writeFileSync(file, JSON.stringify(config, null, 2) + '\n');
   acceptBaseline(root, 'antigravity enabled', [relative(root, file)]);

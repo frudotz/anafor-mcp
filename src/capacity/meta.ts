@@ -101,7 +101,7 @@ export const SUBSCRIPTIONS: SubscriptionProfile[] = [
     workers: [{ id: 'antigravity', tier: 'K2' }],
     windows: ['five_hour', 'weekly'],
     observable: false,
-    headless: 'gri',
+    headless: 'ok',
     get note() {
       return m().meta.notes.antigravity;
     },
