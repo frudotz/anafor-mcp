@@ -4,6 +4,7 @@ Biçim: [Keep a Changelog](https://keepachangelog.com/tr/1.1.0/) · Sürümleme:
 
 ## [Yayımlanmamış]
 
+- `admin_merge_exception` politikası: tek depoda insan incelemesi yerine bağımsız ajan incelemesiyle kontrollü yönetici birleştirmesi. Diğer kapılar korunur, işçiler kullanamaz, her işlem inceleme ve test kanıtıyla denetim kaydına yazılır.
 - Yönetici kancası paket yöneticisi değişikliklerini tutarlı engeller; doğrulanmış güncellemeler kurulum betiklerini devre dışı bırakır, sürüm paketi üretim bağımlılıklarını içerir.
 - Hook'lar hafif giriş noktası `dist/cli/hook.js` ile çalışır: araç çağrısı başına gecikme ~460 ms'den erken dönüşte ~50 ms'ye, karar yolunda ~75 ms'ye indi (Windows, Node 24). Eski `main.js hook <olay>` komutu çalışmaya devam eder; yeni komut `anafor setup` ile kurulur (#111).
 - cirak işçisi `isolate` modunda kullanıcının ve projenin Claude Code eklentilerini (ajan tanımları ve hook'larıyla) oturumluk `--settings` ile yüklemez; `workers.cirak.plugins` ile izin listesi verilebilir. `telemetry`, `plugin-authoring` ve `verbs` yerleşikleri kapanır; `privacy` ve `agents-md` açık kalır. Ölçüm (haiku, 3 görev × 3): girdi token'ı −%5,9, maliyet −%14, süre −%20, başarı 9/9 (#107).

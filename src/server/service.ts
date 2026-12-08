@@ -1589,6 +1589,15 @@ export class AnaforService {
         policy,
         checkpoint: cp,
         lastImplementationAt: impl.length ? impl[impl.length - 1]!.endedAt : null,
+        workerProcess: process.env.ANAFOR_WORKER === '1',
+        developers: [
+          ...new Set(
+            this.store
+              .listJobs({ taskId: input.task_id })
+              .filter((j) => j.role === 'implementation' || j.role === 'test')
+              .map((j) => j.worker),
+          ),
+        ],
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
     return {
@@ -1602,6 +1611,8 @@ export class AnaforService {
 
   operationRecord(input: RecordInput) {
     this.mustTask(input.task_id);
+    if (input.admin_override && process.env.ANAFOR_WORKER === '1')
+      throw new ServiceError('VALIDATION_FAILED', 'İşçiler yönetici birleştirmesi kaydedemez.');
     try {
       readCheckpoint(this.store.paths.root, this.checkpointsDir, input.checkpoint);
       return {

@@ -230,6 +230,26 @@ Kişisel CLI yapılandırmasını bilinçli olarak devralmak için ilgili işçi
 2. `operation_authorize`: `.anafor/policy.json` + kanıt dosyaları + checkpoint tazeliği. Kanıtları **`.anafor/evidence/`** altına yazın (proje içi, git'e girmez, hook serbest bırakır).
    - Varsayılan politika: otonom commit açık; push, PR, merge ve deploy allowlist'leri **boş** (ret); üretim kapalı.
    - Korumalı riskler (üretim veri kaybı, geri alınamaz değişiklik, güvenlik/erişim politikası, plan dışı maliyet) **her zaman** açık kullanıcı onayı ve kanıtı ister.
+   - **Yönetici birleştirme istisnası** (`admin_merge_exception`, isteğe bağlı; yoksa kapalı): tek depo ve hedef dal için yalnız *zorunlu insan incelemesi* yerine bağımsız ajan incelemesini kabul eder. `admin_override: true` ile istenen birleştirme şunları ister:
+     - `repository` ve `base_branch` istisna kapsamında;
+     - `reviewer` boş değil; `actor`dan ve görevde kod geliştiren işçilerden (ve onların takma adlarından) farklı;
+     - `independent_review_evidence` test ve tarama kanıtından ayrı bir proje içi dosya; incelenen commit'i ve beyan edilen seviyeyi içerir;
+     - `reviewed_commit` = `commit_hash`, en az 7 onaltılık karakter (kod değiştiyse inceleme tekrarlanır);
+     - `unresolved_max_severity` ≤ politika sınırı (yüksek ve kritik her zaman ret).
+
+     CI, dal koruması, `allowed_merge_branches` ve temiz checkpoint aynen geçerlidir. İşçi süreçleri (`ANAFOR_WORKER=1`) bu istisnayı kullanamaz ve kaydedemez. Bozuk bir istisna bloğu reddedilir.
+
+     **Sınır:** Anafor `gh pr merge --admin` komutunu kendisi çalıştırmaz. Bu kapı, yöneticinin beyanlarını ve kanıt dosyalarını denetleyen bir karar ve kayıt noktasıdır; GitHub tarafındaki kurallar ve sağlayıcının izin mekanizması ayrıca geçerlidir.
+     ```json
+     "admin_merge_exception": {
+       "enabled": true,
+       "repository": "owner/repo",
+       "base_branches": ["main"],
+       "bypass": "required_human_review",
+       "max_unresolved_severity": "medium",
+       "decision_ref": "ADR-xxxx"
+     }
+     ```
 3. İşlemi projenin normal araçlarıyla yap.
 4. `operation_record`: başarılı, başarısız ve engellenen her deneme append-only `.anafor/audit/operations.jsonl`'e yazılır.
 

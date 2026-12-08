@@ -1,7 +1,13 @@
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
-import type { OperationPolicy, OperationType, ProtectedRisk, RiskTier } from './policy.js';
+import type {
+  FindingSeverity,
+  OperationPolicy,
+  OperationType,
+  ProtectedRisk,
+  RiskTier,
+} from './policy.js';
 
 /** Yetkilendirme girdisi (eski authorize-operation parametrelerinin karşılığı). */
 export interface OperationInput {
@@ -34,6 +40,16 @@ export interface OperationInput {
   protected_risk?: ProtectedRisk | undefined;
   explicit_user_approval?: boolean | undefined;
   approval_evidence?: string | undefined;
+  /** Yönetici yetkisiyle birleştirme (admin_merge_exception). */
+  admin_override?: boolean | undefined;
+  repository?: string | undefined;
+  /** Kodu geliştirenden bağımsız inceleyicinin kimliği. */
+  reviewer?: string | undefined;
+  /** Bağımsız inceleme raporu (proje içi dosya). */
+  independent_review_evidence?: string | undefined;
+  /** İncelemenin yapıldığı commit; commit_hash ile aynı olmalı. */
+  reviewed_commit?: string | undefined;
+  unresolved_max_severity?: FindingSeverity | undefined;
 }
 
 export interface AuthorizeContext {
@@ -43,6 +59,10 @@ export interface AuthorizeContext {
   checkpoint: CheckpointMeta | null;
   /** Görevin en son uygulama/düzeltme işinin bitiş zamanı (checkpoint tazeliği için). */
   lastImplementationAt: string | null;
+  /** Çağıran süreç bir Anafor işçisi mi (ANAFOR_WORKER=1)? */
+  workerProcess?: boolean;
+  /** Görevde kod geliştiren işçiler (uygulama ve düzeltme işleri); inceleyici bunlardan olamaz. */
+  developers?: string[];
 }
 
 const GIT_OPS: OperationType[] = [
@@ -61,6 +81,13 @@ const PROTECTED_OPS: OperationType[] = [
   'irreversible-change',
 ];
 const RISK_RANK: Record<RiskTier, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+const SEVERITY_RANK: Record<FindingSeverity, number> = {
+  none: 0,
+  low: 1,
+  medium: 2,
+  high: 3,
+  critical: 4,
+};
 const blank = (s?: string) => !s || !s.trim();
 
 /** Kanıt dosyası proje içinde ve mevcut mu? */
@@ -131,6 +158,7 @@ export function authorizeOperation(input: OperationInput, ctx: AuthorizeContext)
         r.push(`Hedef dal '${input.base_branch}' allowed_merge_branches içinde değil.`);
       if (!input.ci_passed) r.push('CI geçmedi.');
       if (!input.review_completed) r.push('Gerekli inceleme tamamlanmadı.');
+      if (input.admin_override) r.push(...adminMergeReasons(input, ctx));
       if (!input.branch_protection_satisfied) r.push('Dal koruması doğrulanmadı.');
       if (blank(input.post_merge_validation_plan))
         r.push('Birleştirme sonrası doğrulama planı yok.');
@@ -187,6 +215,99 @@ export function authorizeOperation(input: OperationInput, ctx: AuthorizeContext)
   return r;
 }
 
+/**
+ * Yönetici birleştirme istisnasının koşulları. Yalnız insan incelemesi zorunluluğunu
+ * bağımsız ajan incelemesiyle karşılar; diğer kapılar authorizeOperation'da ayrıca uygulanır.
+ *
+ * Sınır: Anafor `gh pr merge --admin` komutunu kendisi çalıştırmaz; bu kapı yöneticinin
+ * beyanlarını ve kanıt dosyalarını denetleyen bir karar ve kayıt noktasıdır. Kanıt dosyası
+ * incelenen commit'i ve bulgu seviyesini içermek zorundadır.
+ */
+export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext): string[] {
+  const r: string[] = [];
+  const ex = ctx.policy?.admin_merge_exception;
+  if (!ex || ex.enabled !== true) return ['Yönetici birleştirme istisnası politikada kapalı.'];
+  const malformed =
+    typeof ex.repository !== 'string' ||
+    !ex.repository.includes('/') ||
+    !Array.isArray(ex.base_branches) ||
+    !Object.hasOwn(ALLOWED_POLICY_SEVERITY, ex.max_unresolved_severity) ||
+    ex.bypass !== 'required_human_review';
+  if (malformed)
+    return [
+      'admin_merge_exception biçimi geçersiz (repository, base_branches, bypass=required_human_review, max_unresolved_severity none|low|medium).',
+    ];
+  if (ctx.workerProcess) r.push('İşçiler yönetici yetkisiyle birleştiremez.');
+  if (input.repository !== ex.repository)
+    r.push(`Depo '${input.repository ?? ''}' istisna kapsamında değil.`);
+  if (!ex.base_branches.includes(input.base_branch ?? ''))
+    r.push(`Hedef dal '${input.base_branch ?? ''}' istisna kapsamında değil.`);
+
+  const norm = (v: string | undefined) => (v ?? '').trim().toLowerCase();
+  const reviewer = norm(input.reviewer);
+  const developers = [input.actor, ...(ctx.developers ?? [])].map(norm).filter(Boolean);
+  if (!reviewer) r.push('Bağımsız inceleyici belirtilmeli.');
+  else if (
+    developers.some((d) => reviewer === d || reviewer.startsWith(d) || d.startsWith(reviewer))
+  )
+    r.push('İnceleyici, kodu geliştiren veya birleştiren ajandan bağımsız olmalı.');
+
+  const head = norm(input.commit_hash);
+  const reviewed = norm(input.reviewed_commit);
+  if (
+    !SHA.test(reviewed) ||
+    !SHA.test(head) ||
+    !(head.startsWith(reviewed) || reviewed.startsWith(head))
+  )
+    r.push('İnceleme son commit üzerinde yapılmadı; değişiklikten sonra inceleme tekrarlanmalı.');
+
+  const sev = input.unresolved_max_severity;
+  if (!sev || !Object.hasOwn(SEVERITY_RANK, sev))
+    r.push('Çözülmemiş bulguların en yüksek seviyesi belirtilmeli.');
+  else if (
+    SEVERITY_RANK[sev] >= SEVERITY_RANK.high ||
+    SEVERITY_RANK[sev] > SEVERITY_RANK[ex.max_unresolved_severity]
+  )
+    r.push(`Çözülmemiş '${sev}' seviyesinde bulgu varken birleştirilemez.`);
+
+  r.push(...reviewEvidenceReasons(ctx.root, input));
+  return r;
+}
+
+const SHA = /^[a-f0-9]{7,64}$/;
+const ALLOWED_POLICY_SEVERITY = { none: 0, low: 1, medium: 2 } as const;
+
+/**
+ * İnceleme kanıtı: proje içi dosya; test ve tarama kanıtından farklı; incelenen commit'i
+ * (en az 7 karakter) ve beyan edilen bulgu seviyesini içerir.
+ */
+function reviewEvidenceReasons(root: string, input: OperationInput): string[] {
+  const p = input.independent_review_evidence;
+  if (!evidenceOk(root, p)) return ['Bağımsız inceleme kanıtı proje içinde bir dosya olmalı.'];
+  const abs = isAbsolute(p!) ? p! : resolve(root, p!);
+  const key = (f: string) => {
+    let r = resolve(root, f);
+    try {
+      r = realpathSync(r);
+    } catch {
+      // yoksa çözülmüş yol kullanılır
+    }
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  const same = (q?: string) => !blank(q) && key(q!) === key(abs);
+  if (same(input.test_evidence) || same(input.sensitive_scan_evidence))
+    return ['İnceleme kanıtı test veya tarama kanıtından ayrı bir dosya olmalı.'];
+  const text = readFileSync(abs, 'utf8').toLowerCase();
+  const r: string[] = [];
+  const reviewed = (input.reviewed_commit ?? '').trim().toLowerCase();
+  if (!SHA.test(reviewed) || !text.includes(reviewed.slice(0, 7)))
+    r.push('İnceleme kanıtı incelenen commit’i içermiyor.');
+  const sev = input.unresolved_max_severity;
+  if (sev && !new RegExp(`\\b${sev}\\b`).test(text))
+    r.push(`İnceleme kanıtı beyan edilen '${sev}' seviyesini içermiyor.`);
+  return r;
+}
+
 export interface RecordInput extends OperationInput {
   outcome: 'succeeded' | 'failed' | 'blocked' | 'rolled_back';
   result_summary: string;
@@ -207,6 +328,21 @@ export function recordOperation(
     throw new Error(
       'Başarılı kayıt; geçen testler, korunmuş kullanıcı değişiklikleri ve temiz tarama gerektirir',
     );
+  if (input.outcome === 'succeeded' && input.admin_override) {
+    const sev = input.unresolved_max_severity;
+    if (
+      blank(input.reason) ||
+      blank(input.reviewer) ||
+      !SHA.test((input.reviewed_commit ?? '').trim().toLowerCase()) ||
+      !evidenceOk(ctx.root, input.test_evidence) ||
+      !evidenceOk(ctx.root, input.independent_review_evidence) ||
+      !sev ||
+      !Object.hasOwn(ALLOWED_POLICY_SEVERITY, sev)
+    )
+      throw new Error(
+        'Yönetici birleştirme kaydı gerekçe, inceleyici, incelenen commit, mevcut inceleme ve test kanıtı ile en fazla medium bulgu seviyesi gerektirir',
+      );
+  }
   const hash = (input.commit_hash ?? input.artifact_hash ?? '').toLowerCase() || null;
   if (hash && !/^[a-f0-9]{7,64}$/.test(hash))
     throw new Error('commit/artifact hash onaltılık olmalı');
