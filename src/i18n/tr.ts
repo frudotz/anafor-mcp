@@ -580,7 +580,8 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
     geminiAuth:
       'Gemini ayarlarında kimlik yöntemi seçili değil: ~/.gemini/settings.json → "security": { "auth": { "selectedType": "gemini-api-key" } }',
     agyNotice:
-      'Antigravity (ADR-0010, 2026-12-08): resmi agy ikilisi headless modda (agy -p), kendi Google hesabınızla çalışır. Google koşulları bunu izinli sayar ("calling it as a tool or subagent from another harness"); OAuth token kullanımı, ham model vekili ve yetki paylaşımı yasaktır. İlk aşamada yalnız Gemini modelleri. Koşullar: https://antigravity.google/terms. Bu bilgi hukuki görüş değildir.',
+      'Antigravity (ADR-0010, 2026-12-08): resmi agy ikilisi headless modda (agy -p), kendi Google hesabınızla çalışır. Google koşulları bunu izinli sayar ("calling it as a tool or subagent from another harness"); ' +
+      'OAuth token kullanımı, ham model vekili ve yetki paylaşımı yasaktır. İlk aşamada yalnız Gemini modelleri. Koşullar: https://antigravity.google/terms. Bu bilgi hukuki görüş değildir.',
     agyDisabled:
       'Antigravity kapalı: yerel .anafor/config.json → workers.antigravity.enabled = true ile açılır (anafor setup).',
     agyModelNotAllowed: (model: string) =>

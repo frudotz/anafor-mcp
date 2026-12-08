@@ -169,11 +169,14 @@ export function localConfigTracked(root: string): boolean {
   if (hit !== undefined) return hit;
   const r = spawnSync('git', ['ls-files', '--error-unmatch', '--', '.anafor/config.json'], {
     cwd: root,
-    stdio: 'ignore',
+    encoding: 'utf8',
     windowsHide: true,
     timeout: 5_000,
   });
-  const tracked = r.status === 0;
+  // Kapalı başarısızlık: yalnız "izlenmiyor" (çıkış 1) ya da "git deposu değil" güvenilir sayılır.
+  // Git yok, zaman aşımı, sahiplik reddi (128) gibi durumlarda dosya depo içeriği sayılır.
+  const notRepo = r.status === 128 && /not a git repository/i.test(r.stderr ?? '');
+  const tracked = !(r.status === 1 || notRepo);
   trackedCache.set(root, tracked);
   return tracked;
 }

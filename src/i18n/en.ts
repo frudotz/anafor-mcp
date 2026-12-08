@@ -586,7 +586,8 @@ Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-ri
     geminiAuth:
       'No auth method selected in Gemini settings: ~/.gemini/settings.json → "security": { "auth": { "selectedType": "gemini-api-key" } }',
     agyNotice:
-      'Antigravity (ADR-0010, 2026-12-08): the official agy binary runs in headless mode (agy -p) with your own Google account. Google\'s terms permit this ("calling it as a tool or subagent from another harness"); using OAuth tokens, acting as a raw model proxy and sharing entitlements are prohibited. Gemini models only in this first phase. Terms: https://antigravity.google/terms. This is not legal advice.',
+      'Antigravity (ADR-0010, 2026-12-08): the official agy binary runs in headless mode (agy -p) with your own Google account. Google\'s terms permit this ("calling it as a tool or subagent from another harness"); ' +
+      'using OAuth tokens, acting as a raw model proxy and sharing entitlements are prohibited. Gemini models only in this first phase. Terms: https://antigravity.google/terms. This is not legal advice.',
     agyDisabled:
       'Antigravity is off: enable it with workers.antigravity.enabled = true in the local .anafor/config.json (anafor setup).',
     agyModelNotAllowed: (model: string) =>

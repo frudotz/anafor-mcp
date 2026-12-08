@@ -136,6 +136,7 @@ function version(bin: string): string | null {
   const v = spawnSync(bin, ['--version'], {
     encoding: 'utf8',
     windowsHide: true,
+    timeout: 10_000,
     shell: isWindowsShim(bin),
   });
   return v.error || v.status !== 0 ? null : v.stdout.trim();
@@ -233,8 +234,10 @@ export function isAllowedAgyModel(model: string): boolean {
  */
 export const DEFAULT_AGY_MODEL = 'gemini-4-neon-medium';
 
-const modelCache = new Map<string, { at: number; list: string[] }>();
+const modelCache = new Map<string, { at: number; list: string[] | null }>();
 const MODEL_CACHE_MS = 10 * 60_000;
+/** Başarısız liste kısa süre önbellekte tutulur (oturumu kapalı agy her denetimi bekletmesin). */
+const MODEL_FAIL_CACHE_MS = 60_000;
 
 /**
  * Resmi `agy models` listesi (sekmeyle ayrılmış kimlik + ad). Okunamazsa null. Yalnız başarılı
@@ -242,7 +245,8 @@ const MODEL_CACHE_MS = 10 * 60_000;
  */
 export async function agyModels(bin: string): Promise<string[] | null> {
   const hit = modelCache.get(bin);
-  if (hit && Date.now() - hit.at < MODEL_CACHE_MS) return hit.list;
+  if (hit && Date.now() - hit.at < (hit.list ? MODEL_CACHE_MS : MODEL_FAIL_CACHE_MS))
+    return hit.list;
   const out = await new Promise<string | null>((resolve) => {
     let buf = '';
     let child: ReturnType<typeof spawn>;
@@ -266,7 +270,10 @@ export async function agyModels(bin: string): Promise<string[] | null> {
       resolve(code === 0 ? buf : null);
     });
   });
-  if (out === null) return null;
+  if (out === null) {
+    modelCache.set(bin, { at: Date.now(), list: null });
+    return null;
+  }
   const list = out
     .split(/\r?\n/)
     .map((l) => l.split('\t')[0]!.trim())
