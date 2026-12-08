@@ -14,6 +14,13 @@ export async function runHook(
 ): Promise<string> {
   const input = JSON.parse(raw || '{}') as Record<string, unknown>;
   const cwd = (input.cwd as string | undefined) ?? process.cwd();
+  // İşçi koruması (#107): yalnız işçi oturumlarına `--settings` ile verilir. Ön süzgeçten
+  // geçmeyen çağrılarda ayar ve eklenti modülleri hiç yüklenmez.
+  if (event === 'worker-guard') {
+    const { workerGuardRelevant } = await import('./worker-guard-filter.js');
+    if (!workerGuardRelevant(input)) return '';
+    return (await import('./worker-guard.js')).runWorkerGuard(input, env);
+  }
   // Yönetici hook'ları işçi sürecinde uygulanmaz (director ve session-start ile aynı kural).
   if ((event === 'pre-tool-use' || event === 'session-start') && env.ANAFOR_WORKER === '1')
     return '';

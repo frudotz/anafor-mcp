@@ -86,6 +86,8 @@ export interface WorkerSettings {
   windows_sandbox?: 'elevated' | 'unelevated';
   /** Personal CLI config isolation. */
   user_config?: 'isolate' | 'inherit';
+  /** cirak, `isolate` modu: işçide açık kalacak kullanıcı eklentileri (`ad@marketplace`; varsayılan yok). */
+  plugins?: string[];
   /** Antigravity: headless modda izin verilen BİREBİR komutlar (test_command otomatik eklenir). */
   allowed_commands?: string[];
   /** Akıl yürütme düzeyi: tek değer veya rol başına (token_profile'ı ezer). */

@@ -1,5 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseClaudeRateLimitInfo } from '../limits/limits.js';
 import { runLineProcess } from './process.js';
 import type {
@@ -98,7 +101,46 @@ export interface ClaudeLiteOptions {
   /** Yazma işlerinde izinli araçlar (Claude Code izin kuralı sözdizimi). */
   allowedTools?: string[];
   userConfig?: 'isolate' | 'inherit';
+  /** `isolate` modunda işçide açık kalacak kullanıcı eklentileri (`ad@marketplace`). */
+  plugins?: string[];
+  /** Testler için: Claude Code kullanıcı ayar dizini (varsayılan CLAUDE_CONFIG_DIR veya ~/.claude). */
+  claudeConfigDir?: string;
+  /** Testler için: işçi koruması hook giriş noktası (`null` = yok). */
+  hookEntry?: string | null;
 }
+
+/**
+ * İşçide kapatılan Claude Code yerleşik eklentileri (#107). `cc-plugin-privacy` (kimlik
+ * sızıntısına karşı koruyucu) ve `cc-plugin-agents-md` (proje talimatı) açık kalır; tanınmayan
+ * yerleşikler de açık kalır, böylece yeni bir Claude Code sürümü işçiyi bozmaz.
+ */
+export const DISABLED_BUILTIN_PLUGINS = [
+  'cc-plugin-telemetry@builtin',
+  'cc-plugin-plugin-authoring@builtin',
+  'cc-plugin-verbs@builtin',
+];
+
+/** Ayar dosyalarında `true` olan eklenti kimlikleri. Okunamayan ya da bozuk dosya atlanır. */
+export function enabledPluginIds(files: string[]): string[] {
+  const ids = new Set<string>();
+  for (const file of files) {
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as { enabledPlugins?: unknown };
+      const ep = raw.enabledPlugins;
+      if (!ep || typeof ep !== 'object' || Array.isArray(ep)) continue;
+      for (const [id, on] of Object.entries(ep as Record<string, unknown>)) if (on) ids.add(id);
+    } catch {
+      // dosya yok ya da bozuk: o kaynaktan eklenti gelmez
+    }
+  }
+  return [...ids].sort();
+}
+
+const DEFAULT_HOOK_ENTRY = (): string | null => {
+  const p = fileURLToPath(new URL('../cli/hook.js', import.meta.url));
+  return existsSync(p) ? p : null;
+};
+const q = (p: string) => `"${p}"`;
 
 export const DEFAULT_WRITE_TOOLS = [
   'Read',
@@ -136,6 +178,9 @@ export class CirakAdapter implements WorkerAdapter {
   private readonly maxConcurrency: number;
   private readonly allowedTools: string[];
   private readonly userConfig: 'isolate' | 'inherit';
+  private readonly plugins: string[];
+  private readonly claudeConfigDir: string | undefined;
+  private readonly hookEntry: string | null | undefined;
 
   constructor(opts: ClaudeLiteOptions = {}) {
     this.bin = opts.bin ?? process.env.ANAFOR_CLAUDE_BIN ?? 'claude';
@@ -143,6 +188,50 @@ export class CirakAdapter implements WorkerAdapter {
     this.maxConcurrency = opts.maxConcurrency ?? 3;
     this.allowedTools = opts.allowedTools ?? DEFAULT_WRITE_TOOLS;
     this.userConfig = opts.userConfig ?? 'isolate';
+    this.plugins = opts.plugins ?? [];
+    this.claudeConfigDir = opts.claudeConfigDir;
+    this.hookEntry = opts.hookEntry;
+  }
+
+  /**
+   * `isolate` modunda oturumluk ayar (#107). Kullanıcının ayar dosyalarına hiç yazılmaz.
+   *  - Kullanıcı ve proje ayarındaki etkin eklentiler (izin listesi hariç) bu oturum için kapatılır.
+   *  - Anafor'un kendi eklentisi de kapatılır; yerine yalnız işçi koruması hook'u verilir. Koruma
+   *    giriş noktası bulunamazsa Anafor eklentisi açık bırakılır (mevcut koruma kaldırılmaz).
+   */
+  isolationSettings(workdir: string): Record<string, unknown> {
+    const configDir =
+      this.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+    const hookEntry = this.hookEntry === undefined ? DEFAULT_HOOK_ENTRY() : this.hookEntry;
+    const enabled = enabledPluginIds([
+      join(configDir, 'settings.json'),
+      join(workdir, '.claude', 'settings.json'),
+      join(workdir, '.claude', 'settings.local.json'),
+    ]);
+    const enabledPlugins: Record<string, boolean> = {};
+    for (const id of [...enabled, ...DISABLED_BUILTIN_PLUGINS]) {
+      if (this.plugins.includes(id)) continue;
+      if (!hookEntry && id.startsWith('anafor@')) continue;
+      enabledPlugins[id] = false;
+    }
+    const settings: Record<string, unknown> = { enabledPlugins };
+    if (hookEntry) {
+      settings.hooks = {
+        PreToolUse: [
+          {
+            matcher: 'Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell',
+            hooks: [
+              {
+                type: 'command',
+                command: `${q(process.execPath)} ${q(hookEntry)} worker-guard`,
+                timeout: 10,
+              },
+            ],
+          },
+        ],
+      };
+    }
+    return settings;
   }
 
   async detect(): Promise<WorkerAvailability> {
@@ -192,7 +281,13 @@ export class CirakAdapter implements WorkerAdapter {
       '--json-schema',
       schema,
       '--strict-mcp-config',
-      ...(this.userConfig !== 'inherit' ? ['--disable-slash-commands'] : []),
+      ...(this.userConfig !== 'inherit'
+        ? [
+            '--disable-slash-commands',
+            '--settings',
+            JSON.stringify(this.isolationSettings(job.workdir)),
+          ]
+        : []),
       '--permission-mode',
       readonly ? 'default' : 'acceptEdits',
       '--allowedTools',

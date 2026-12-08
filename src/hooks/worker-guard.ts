@@ -1,0 +1,109 @@
+import { isAbsolute, join, relative, resolve } from 'node:path';
+import { DEFAULT_CONFIG, loadConfig } from '../core/config.js';
+import { resolveProjectRoot } from '../core/project-root.js';
+import { extensionGuard } from '../extensions/guard.js';
+import { m } from '../i18n/index.js';
+import { classifyShell, type Decision, type PreToolUseInput } from './director.js';
+import { recordWorkerViolation } from './grants.js';
+import { EDIT_TOOLS, SHELL_TOOLS } from './worker-guard-filter.js';
+
+export { workerGuardRelevant } from './worker-guard-filter.js';
+
+/**
+ * İşçi koruması (#107, ADR-0017 ve ADR-0024 §4). İşçi oturumuna oturumluk `--settings` ile verilir;
+ * Anafor eklentisinin yönetici hook'ları işçide yüklenmez. Yalnız şu kuralları uygular:
+ *  - eklenti kapısı: kurulum komutları, skill dizinlerine ve `.mcp.json`'a doğrudan yazma, ajanın
+ *    `--accept-risk` vermesi (hem işçinin çalışma dizini hem ana proje için);
+ *  - kendi kendine yetki genişletme yok: işçi Anafor'un yetki ve durum dosyalarını değiştiremez.
+ * Yönetici disiplini kuralları (director) işçiye uygulanmaz.
+ */
+
+/** İşçinin değiştiremeyeceği Anafor durum dosyaları (yetki, grant, ayar, depo, denetim). */
+const ANAFOR_STATE_PATH =
+  /\.anafor[\\/]+(?:policy\.json|grants\b|permissions\b|config\.json|brain\.json|state\.db|audit\b)/i;
+/** Yetki veren Anafor komutları: yalnız kullanıcının kendi terminalinde çalışır. */
+const ANAFOR_GRANT_CMD = /\banafor(?:\.cmd|\.exe)?\s+(?:grant|permissions\s+grant)\b/i;
+
+const inside = (base: string, abs: string): boolean => {
+  const r = relative(base, abs);
+  return r === '' || (!r.startsWith('..') && !isAbsolute(r));
+};
+
+/** Saf karar: işçinin çalışma dizini (`workdir`) ve ana proje kökü (`root`) için. */
+export function decideWorker(
+  input: PreToolUseInput,
+  ctx: {
+    root: string;
+    workdir: string;
+    config: { extensions: { enforce: 'block' | 'warn' | 'off'; skillspector_bin: string | null } };
+    home?: string;
+    env?: NodeJS.ProcessEnv;
+  },
+): Decision | null {
+  const tool = input.tool_name ?? '';
+  const ti = input.tool_input ?? {};
+  const t = m().guard;
+
+  // Kendi kendine yetki genişletme yok (her modda engellenir; eklenti kapısı ayarından bağımsız).
+  if (EDIT_TOOLS.has(tool)) {
+    const p = String(ti.file_path ?? ti.notebook_path ?? '');
+    if (p) {
+      const abs = isAbsolute(p) ? p : resolve(input.cwd ?? ctx.workdir, p);
+      const anaforDir = join(ctx.root, '.anafor');
+      if (inside(anaforDir, abs) && !inside(ctx.workdir, abs))
+        return { action: 'deny', reason: t.anaforState };
+    }
+  }
+  if (SHELL_TOOLS.has(tool)) {
+    const cmd = String(ti.command ?? '');
+    // Okuma serbest; durum dosyasını anan ve dosya değiştiren komut ya da yetki komutu engellenir.
+    if (ANAFOR_GRANT_CMD.test(cmd) || (ANAFOR_STATE_PATH.test(cmd) && classifyShell(cmd) !== null))
+      return { action: 'deny', reason: t.anaforState };
+  }
+
+  // Eklenti kapısı: işçinin çalışma dizini ve ana proje için ayrı ayrı.
+  for (const root of new Set([ctx.workdir, ctx.root])) {
+    const g = extensionGuard(input, {
+      root,
+      config: ctx.config,
+      ...(ctx.home ? { home: ctx.home } : {}),
+      ...(ctx.env ? { env: ctx.env } : {}),
+    });
+    if (g && g.action !== 'allow') return g;
+  }
+  return null;
+}
+
+/** Hook giriş noktası: Claude Code PreToolUse çıktısı üretir (deny) ya da boş döner. */
+export function runWorkerGuard(
+  input: PreToolUseInput,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const workdir = resolve(input.cwd ?? process.cwd());
+  const project = resolveProjectRoot(env, workdir);
+  // Proje bulunamazsa (beklenmez: worktree proje altında) varsayılan ayarla, çalışma dizini için uygulanır.
+  const root = project.initialized ? project.root : workdir;
+  const config = project.initialized ? loadConfig(root) : DEFAULT_CONFIG;
+  const d = decideWorker(input, { root, workdir, config, env });
+  if (!d || d.action === 'allow') return '';
+  if (project.initialized) {
+    try {
+      recordWorkerViolation(root, {
+        tool: input.tool_name,
+        action: d.action,
+        reason: d.reason,
+        session_id: input.session_id ?? null,
+      });
+    } catch {
+      // Denetim kaydı yazılamasa da karar uygulanır.
+    }
+  }
+  if (d.action === 'warn') return '';
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: d.reason,
+    },
+  });
+}

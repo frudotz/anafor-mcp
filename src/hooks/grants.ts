@@ -93,3 +93,8 @@ export function activeGrants(root: string, now = Date.now()): Grant[] {
 export function recordViolation(root: string, record: object): void {
   audit(root, { event: 'director_violation', ...record });
 }
+
+/** İşçi korumasının (#107) engellediği ya da uyardığı çağrılar. */
+export function recordWorkerViolation(root: string, record: object): void {
+  audit(root, { event: 'worker_guard_violation', ...record });
+}

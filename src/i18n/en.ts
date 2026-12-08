@@ -463,6 +463,8 @@ Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-ri
     directWrite: `ANAFOR extension gate: skill/MCP files cannot be written directly. ${GUIDE_EN}`,
     acceptRisk:
       'ANAFOR extension gate: only the user can accept a CAUTION risk. Show the findings to the user; if they approve, they run the command in their own terminal.',
+    anaforState:
+      "ANAFOR worker guard: a worker cannot change Anafor's authorization and state files (.anafor/) or run grant commands. State the authorization you need in the blockers field of your result.",
     installCmd: (what: string) =>
       `ANAFOR extension gate: '${what}' cannot be used directly. ${GUIDE_EN}`,
   },
