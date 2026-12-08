@@ -28,6 +28,8 @@ import { runDoctor } from './doctor-cmd.js';
 import { runLoopCommand } from './loop-cmd.js';
 import { recoverEnabled, recoverTrigger } from '../loop/recover.js';
 import { healthSignals, loopStatusText, statusLine, statuslineWorkers } from './health.js';
+import { formatWorkerAuthz } from './permissions-cmd.js';
+import { collectWorkerAuthz } from '../governance/authz-observe.js';
 import { collectPermissionReport, formatPermissionReport } from './permissions-cmd.js';
 import {
   availableUpdate,
@@ -250,6 +252,18 @@ switch (cmd) {
     break;
   }
   case 'permissions': {
+    if (rest.includes('--workers')) {
+      // #110 A0: işçi retleri (sağlayıcı reddi sınıfları), davranış değişmez.
+      const store = new Store(projectRoot());
+      try {
+        const rows = collectWorkerAuthz(store, Number(flag('days') ?? 0));
+        if (rest.includes('--json')) console.log(JSON.stringify(rows, null, 2));
+        else formatWorkerAuthz(rows).forEach((line) => console.log(line));
+      } finally {
+        store.close();
+      }
+      break;
+    }
     const report = collectPermissionReport(projectRoot(), Number(flag('days') ?? 7));
     if (rest.includes('--json')) console.log(JSON.stringify(report, null, 2));
     else formatPermissionReport(report).forEach((line) => console.log(line));

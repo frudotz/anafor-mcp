@@ -4,6 +4,8 @@
 
 `anafor permissions [--days N] [--json]` `.anafor/metrics/permissions.jsonl` içindeki retleri oturum/gün, araç ve nedene göre özetler. Bash çağrılarından türetilen dar allow önerileri yalnızca gösterilir; ayarlar değiştirilmez. `anafor doctor` son 7 günün toplamını gösterir.
 
+`anafor permissions --workers [--days N] [--json]` (#110, gözlem) işçi başına iş, tamamlanan ve kesintiye uğrayan iş sayılarını ve kesintilerin sağlayıcı reddi sınıflarını gösterir: `sandbox`, `approval`, `network`, `mcp`, `permission`, `tool-missing`, `task`, `other`. Sınıflar sonuçtaki engel, test ve hata metinlerinden çıkarılır ve çakışabilir. **M3**, yetki, sandbox ya da ağ nedenli kesinti olmadan biten işlerin oranıdır. Her iş bitince `.anafor/audit/authorizations.jsonl` dosyasına bir gözlem satırı yazılır (`mode: observe`). Bu yalnız kayıttır; hiçbir kararı değiştirmez.
+
 Anafor, frontier yapay zekâ modelleri için bir orkestrasyon MCP sunucusudur: yönetici ajan işi planlar, işçilere dağıtır, sonucu inceler ve kabul eder. Hangi modelin hangi rolü üstleneceği yapılandırılabilir. Yönetici kod dosyalarını kendisi düzenlemez; bu kural bir hook ile uygulanır.
 
 ## 1. Kurulum

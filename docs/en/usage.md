@@ -4,6 +4,8 @@
 
 `anafor permissions [--days N] [--json]` summarizes `.anafor/metrics/permissions.jsonl` by session/day, tool, and reason. Narrow allow suggestions derived from Bash calls are displayed for review only; settings are never changed. `anafor doctor` shows the last seven days' total.
 
+`anafor permissions --workers [--days N] [--json]` (#110, observe) shows per worker the jobs, completed and interrupted counts, and the provider rejection classes of the interruptions: `sandbox`, `approval`, `network`, `mcp`, `permission`, `tool-missing`, `task`, `other`. Classes come from the blocker, test and error texts of the result and may overlap. **M3** is the share of jobs that finished without an interruption caused by authorization, sandbox or network. When a job finishes, one observation line is written to `.anafor/audit/authorizations.jsonl` (`mode: observe`). This is a record only; it changes no decision.
+
 Anafor is an orchestration MCP server for frontier AI models: a manager agent plans work, dispatches it to workers, reviews results, and accepts them. You can configure which models take which roles. The manager does not edit code files itself; this rule is enforced by a hook.
 
 ## 1. Installation

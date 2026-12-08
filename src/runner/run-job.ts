@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { observeJob, recordObservation } from '../governance/authz-observe.js';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AdapterRegistry } from '../adapters/registry.js';
@@ -105,7 +106,9 @@ export async function runJob(
     store.appendEvent(job.id, 'error', error);
     tryTransition(() => store.transitionJob(job.id, to, { error, endedAt: nowIso() }));
     settleTask(store, job.taskId);
-    return store.mustGetJob(job.id);
+    const done = store.mustGetJob(job.id);
+    recordObservation(store.paths.root, observeJob(done)); // #110 A0, yalnız kayıt
+    return done;
   };
 
   if (job.state !== 'starting' && !tryTransition(() => store.transitionJob(job.id, 'starting'))) {
@@ -547,7 +550,9 @@ ${r.stderr ?? ''}`,
     })(),
   });
   settleTask(store, job.taskId);
-  return store.mustGetJob(job.id);
+  const done = store.mustGetJob(job.id);
+  recordObservation(store.paths.root, observeJob(done)); // #110 A0, yalnız kayıt
+  return done;
 
   /** İş tek başına çalıştıysa (aynı hesapta başka iş yoksa) pencere farkını maliyet olarak kaydet. */
   function learnCost(): void {
