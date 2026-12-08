@@ -86,7 +86,7 @@ anafor capacity recommend claude-max,chatgpt-plus           # show the recommend
 anafor capacity recommend claude-max,chatgpt-plus --apply   # write it to anafor.config.json
 ```
 
-The brain (manager) is always Claude Code. Do not enable `antigravity` without the user explicitly acknowledging its terms (`workers.antigravity.acknowledge_terms`).
+The brain (manager) is always Claude Code. Enable `antigravity` only when the user asks for it, and only in the local `.anafor/config.json` (`workers.antigravity.enabled`); it uses the user's own Google sign-in and Gemini models only (ADR-0010).
 
 ## Updating
 

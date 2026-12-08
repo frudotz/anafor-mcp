@@ -100,7 +100,7 @@ Language: ANAFOR_LANG=tr|en or anafor setup --lang`,
     subsLater: (ids: string) =>
       `To apply it in a project: anafor capacity recommend ${ids} --apply`,
     antigravityAsk:
-      'Enable optional Antigravity consumer subscription use in this project at your own responsibility?',
+      'Enable the Antigravity worker in this project (your own Google account, Gemini models only)?',
     antigravityEnabled: 'Antigravity enabled only in .anafor/config.json.',
     antigravityProjectRequired:
       'Consent recorded; first connect this project with anafor init. The setting can then be written to .anafor/config.json.',
@@ -585,14 +585,16 @@ Policy: HIGH/CRITICAL and scan errors are blocked; CAUTION only with --accept-ri
     geminiMissing: 'gemini CLI is not installed',
     geminiAuth:
       'No auth method selected in Gemini settings: ~/.gemini/settings.json → "security": { "auth": { "selectedType": "gemini-api-key" } }',
-    agyTerms:
-      'Antigravity requires workers.antigravity.enabled=true and workers.antigravity.accept_terms_risk=true. Google does not support wrapping consumer-plan access; your account may be suspended.',
-    agyNeedsRiskKey:
-      'Legacy acknowledge_terms alone is insufficient; workers.antigravity.accept_terms_risk=true is required in .anafor/config.json only.',
-    agyDisclaimer:
-      'This option is used at the user’s own discretion and responsibility. Anafor and its developers are not responsible for any outcome, including restriction or termination of your Google account. This information is not legal advice.',
-    projectAntigravityAckIgnored:
-      'Ignored workers.antigravity.accept_terms_risk in anafor.config.json; acceptance is only honored in .anafor/config.json.',
+    agyNotice:
+      'Antigravity (ADR-0010, 2026-12-08): the official agy binary runs in headless mode (agy -p) with your own Google account. Google\'s terms permit this ("calling it as a tool or subagent from another harness"); using OAuth tokens, acting as a raw model proxy and sharing entitlements are prohibited. Gemini models only in this first phase. Terms: https://antigravity.google/terms. This is not legal advice.',
+    agyDisabled:
+      'Antigravity is off: enable it with workers.antigravity.enabled = true in the local .anafor/config.json (anafor setup).',
+    agyModelNotAllowed: (model: string) =>
+      `Antigravity model not allowed: ${model}. Only gemini-* models in this first phase (third-party models stay off until their additional terms are verified).`,
+    agyModelUnknown: (model: string) =>
+      `Not in agy models: ${model}. Pick a gemini-* model with workers.antigravity.model (see agy models).`,
+    projectAntigravityEnableIgnored:
+      'Ignored workers.antigravity.enabled in anafor.config.json; Antigravity can only be enabled from .anafor/config.json.',
     agyMissing: 'agy is not installed',
     opencodeModel: 'workers.opencode.model must be set (provider/model)',
     opencodeAnthropic:

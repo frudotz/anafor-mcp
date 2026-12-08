@@ -220,7 +220,45 @@ export class GeminiAdapter implements WorkerAdapter {
 }
 
 /**
- * Antigravity CLI (`agy`): consumer-plan use is optional and requires explicit risk acceptance.
+ * İlk aşamada yalnız Gemini modelleri (ADR-0010, 2026-12-08): Antigravity üzerinden sunulan üçüncü
+ * taraf modeller (Claude, GPT) ek koşullar doğrulanana kadar kapsam dışı.
+ */
+export function isAllowedAgyModel(model: string): boolean {
+  return /^gemini-[a-z0-9.-]+$/i.test(model);
+}
+
+/**
+ * Model belirtilmezse agy kendi varsayılanını seçer ve akış hangi modelin kullanıldığını bildirmez
+ * (agy 1.5.23, gerçek çıktı). Bu yüzden `--model` her zaman açıkça verilir.
+ */
+export const DEFAULT_AGY_MODEL = 'gemini-4-neon-medium';
+
+const modelCache = new Map<string, string[] | null>();
+/** Resmi `agy models` listesi (sekmeyle ayrılmış kimlik + ad). Okunamazsa null. Süreç başına önbellekli. */
+export function agyModels(bin: string): string[] | null {
+  if (modelCache.has(bin)) return modelCache.get(bin)!;
+  const r = spawnSync(bin, ['models'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    shell: isWindowsShim(bin),
+    timeout: 30_000,
+  });
+  const list =
+    r.error || r.status !== 0
+      ? null
+      : r.stdout
+          .split(/\r?\n/)
+          .map((l) => l.split('\t')[0]!.trim())
+          .filter((id) => /^[a-z0-9][a-z0-9.-]*$/i.test(id));
+  modelCache.set(bin, list);
+  return list;
+}
+
+/**
+ * Antigravity CLI (`agy`), ADR-0010 (2026-12-08): resmi ve değiştirilmemiş ikili, belgelenmiş headless
+ * arayüz (`agy -p`), kullanıcının kendi oturumu. agy kendi ajan döngüsüyle bağımsız işçidir; Anafor onu
+ * ham model vekili olarak kullanmaz, agy'nin kimlik bilgisi dosyalarına ve iç API'lerine dokunmaz.
+ * Varsayılan kapalı; yalnız yerel `.anafor/config.json` → `workers.antigravity.enabled` ile açılır.
  */
 export class AntigravityAdapter implements WorkerAdapter {
   readonly id = 'antigravity';
@@ -229,7 +267,7 @@ export class AntigravityAdapter implements WorkerAdapter {
       bin?: string;
       model?: string;
       maxConcurrency?: number;
-      acknowledged?: boolean;
+      enabled?: boolean;
       /** Headless agy'nin çalıştırabileceği BİREBİR komutlar (joker yok; agy 1.5.9). */
       allowedCommands?: string[];
     } = {},
@@ -240,14 +278,15 @@ export class AntigravityAdapter implements WorkerAdapter {
   }
 
   async detect(): Promise<WorkerAvailability> {
-    if (!this.opts.acknowledged) {
-      return {
-        available: false,
-        reason: m().adapters.agyTerms,
-      };
-    }
+    if (!this.opts.enabled) return { available: false, reason: m().adapters.agyDisabled };
+    if (this.opts.model && !isAllowedAgyModel(this.opts.model))
+      return { available: false, reason: m().adapters.agyModelNotAllowed(this.opts.model) };
     const v = version(this.bin);
     if (!v) return { available: false, reason: m().adapters.agyMissing };
+    const model = this.opts.model ?? DEFAULT_AGY_MODEL;
+    const models = agyModels(this.bin);
+    if (models && !models.includes(model))
+      return { available: false, reason: m().adapters.agyModelUnknown(model) };
     return { available: true, version: v, authOk: true };
   }
 
@@ -256,7 +295,9 @@ export class AntigravityAdapter implements WorkerAdapter {
       roles: ['implementation', 'review', 'analysis', 'test'],
       structuredOutput: 'native',
       resume: true,
-      sandbox: 'native',
+      // `--sandbox` yalnız terminal kısıtlaması sağlar (agy --help); dosya yazımı için işletim sistemi
+      // sandbox'ı doğrulanmadı. Doğrulanana kadar `none` (#110 require_os_sandbox yazma işi vermez).
+      sandbox: 'none',
       writesFiles: true,
       costTier: 'medium',
       maxConcurrency: this.opts.maxConcurrency ?? 1,
@@ -274,7 +315,8 @@ export class AntigravityAdapter implements WorkerAdapter {
     delete raw.$id;
     const schemaFile = join(ctx.artifactsDir, 'schema.agy.json');
     writeFileSync(schemaFile, JSON.stringify(raw));
-    const model = job.model ?? this.opts.model;
+    const model = job.model ?? this.opts.model ?? DEFAULT_AGY_MODEL;
+    if (!isAllowedAgyModel(model)) throw new Error(m().adapters.agyModelNotAllowed(model));
     const commands =
       job.sandbox === 'read-only' ? [] : [...new Set(this.opts.allowedCommands ?? [])];
     const prompt = commands.length
@@ -300,7 +342,8 @@ export class AntigravityAdapter implements WorkerAdapter {
       // Oturum yoksa agy giriş bekler; iş zaman aşımıyla sınırlanır, sonsuza kadar takılmaz.
       '--print-timeout',
       `${Math.max(30, Math.round(job.timeoutMs / 1000))}s`,
-      ...(model ? ['--model', model] : []),
+      '--model',
+      model,
       // Oturumluk izinler (kaydedilmez): yalnızca birebir komutlar. Bkz. F16 gerçek doğrulama.
       ...(commands.length
         ? [

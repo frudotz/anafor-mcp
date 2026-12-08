@@ -207,9 +207,9 @@ export async function runSetup(opts: SetupOptions): Promise<number> {
   }
 
   const antigravitySelected = subs.includes('antigravity');
-  const agyInstalled = (await new AntigravityAdapter({ acknowledged: true }).detect()).available;
+  const agyInstalled = (await new AntigravityAdapter({ enabled: true }).detect()).available;
   if (antigravitySelected || agyInstalled) {
-    p.note(`${m().adapters.agyTerms}\n\n${m().adapters.agyDisclaimer}`, 'Antigravity');
+    p.note(m().adapters.agyNotice, 'Antigravity');
     if (await ask(t.antigravityAsk, false, opts.yes)) {
       if (enableAntigravity(root ?? undefined)) p.log.success(t.antigravityEnabled);
       else p.log.info(t.antigravityProjectRequired);

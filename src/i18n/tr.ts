@@ -98,7 +98,7 @@ Dil: ANAFOR_LANG=tr|en veya anafor setup --lang`,
     subsLater: (ids: string) =>
       `Bir projede uygulamak için: anafor capacity recommend ${ids} --apply`,
     antigravityAsk:
-      'Bu projede Antigravity tüketici aboneliğini isteğe bağlı ve kendi sorumluluğunuzda etkinleştirmek istiyor musunuz?',
+      'Bu projede Antigravity işçisini (kendi Google hesabınızla, yalnız Gemini modelleri) etkinleştirmek istiyor musunuz?',
     antigravityEnabled: 'Antigravity yalnızca .anafor/config.json içinde etkinleştirildi.',
     antigravityProjectRequired:
       'Onay alındı; ayarları yazmak için önce bu projeyi anafor init ile bağlayın. Onay .anafor/config.json dosyasına yazılabilir.',
@@ -579,14 +579,16 @@ Politika: HIGH/CRITICAL ve tarama hatası engellenir; CAUTION yalnızca --accept
     geminiMissing: 'gemini CLI kurulu değil',
     geminiAuth:
       'Gemini ayarlarında kimlik yöntemi seçili değil: ~/.gemini/settings.json → "security": { "auth": { "selectedType": "gemini-api-key" } }',
-    agyTerms:
-      'Antigravity: workers.antigravity.enabled=true ve workers.antigravity.accept_terms_risk=true gerekli. Google tüketici planında üçüncü taraf sarımını desteklemiyor; hesap askıya alınabilir.',
-    agyNeedsRiskKey:
-      'Eski acknowledge_terms tek başına yetmez; workers.antigravity.accept_terms_risk=true yalnızca .anafor/config.json içinde gereklidir.',
-    agyDisclaimer:
-      'Bu seçenek kullanıcının kendi takdiri ve sorumluluğundadır. Anafor ve geliştiricileri, Google hesabının kısıtlanması veya kapatılması dahil hiçbir sonuçtan sorumlu değildir. Bu bilgi hukuki görüş değildir.',
-    projectAntigravityAckIgnored:
-      'anafor.config.json içindeki workers.antigravity.accept_terms_risk yok sayıldı; onay yalnızca .anafor/config.json içinde kabul edilir.',
+    agyNotice:
+      'Antigravity (ADR-0010, 2026-12-08): resmi agy ikilisi headless modda (agy -p), kendi Google hesabınızla çalışır. Google koşulları bunu izinli sayar ("calling it as a tool or subagent from another harness"); OAuth token kullanımı, ham model vekili ve yetki paylaşımı yasaktır. İlk aşamada yalnız Gemini modelleri. Koşullar: https://antigravity.google/terms. Bu bilgi hukuki görüş değildir.',
+    agyDisabled:
+      'Antigravity kapalı: yerel .anafor/config.json → workers.antigravity.enabled = true ile açılır (anafor setup).',
+    agyModelNotAllowed: (model: string) =>
+      `Antigravity modeli izinli değil: ${model}. İlk aşamada yalnız gemini-* modelleri (üçüncü taraf modeller ek koşullar doğrulanana kadar kapalı).`,
+    agyModelUnknown: (model: string) =>
+      `agy models listesinde yok: ${model}. workers.antigravity.model ile gemini-* modellerinden birini seçin (agy models).`,
+    projectAntigravityEnableIgnored:
+      'anafor.config.json içindeki workers.antigravity.enabled yok sayıldı; Antigravity yalnız .anafor/config.json içinden açılır.',
     agyMissing: 'agy kurulu değil',
     opencodeModel: 'workers.opencode.model ayarlanmalı (provider/model)',
     opencodeAnthropic:

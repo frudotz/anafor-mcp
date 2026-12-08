@@ -81,9 +81,9 @@ export interface WorkerSettings {
   base_url?: string;
   /** API anahtarının okunacağı ortam değişkeni adı. */
   api_key_env?: string;
-  /** Gri alandaki işçiler (antigravity) için koşulların okunduğu onayı. */
+  /** Eski Antigravity onay anahtarı (ADR-0010, 2026-12-08 öncesi); artık etkisiz. */
   acknowledge_terms?: boolean;
-  /** Explicit acceptance for optional Antigravity consumer-plan use. */
+  /** Eski Antigravity onay anahtarı (ADR-0010, 2026-12-08 öncesi); artık etkisiz. */
   accept_terms_risk?: boolean;
   /** OpenCode'da anthropic/* modellerine (yalnızca API anahtarıyla) izin. */
   allow_anthropic_api?: boolean;
@@ -168,8 +168,12 @@ export function loadConfig(root: string): AnaforConfig {
   };
   const local = read(join(root, '.anafor', 'config.json'));
   const project = read(join(root, 'anafor.config.json'));
-  if (project.workers?.antigravity?.accept_terms_risk === true)
-    warnOnce('agy-project-ack', m().adapters.projectAntigravityAckIgnored);
+  // Antigravity yalnız yerel yapılandırmadan açılır (ADR-0010): depo içeriği kullanıcının yerine açamaz.
+  if (
+    project.workers?.antigravity?.enabled === true &&
+    local.workers?.antigravity?.enabled !== true
+  )
+    warnOnce('agy-project-enable', m().adapters.projectAntigravityEnableIgnored);
   for (const cfg of [local, project]) {
     if (cfg.workers?.['claude-lite'])
       cfg.workers.cirak = { ...cfg.workers['claude-lite'], ...cfg.workers.cirak };
@@ -194,12 +198,11 @@ export function loadConfig(root: string): AnaforConfig {
       ...project.workers?.[id],
     };
   }
-  if (workers.antigravity && local.workers?.antigravity?.accept_terms_risk !== true) {
-    workers.antigravity = { ...workers.antigravity };
-    delete workers.antigravity.accept_terms_risk;
-  }
-  if (workers.antigravity && local.workers?.antigravity?.accept_terms_risk === true)
-    workers.antigravity.accept_terms_risk = true;
+  if (workers.antigravity)
+    workers.antigravity = {
+      ...workers.antigravity,
+      enabled: local.workers?.antigravity?.enabled === true,
+    };
   const result = {
     ...DEFAULT_CONFIG,
     ...local,

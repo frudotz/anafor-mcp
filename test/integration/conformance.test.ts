@@ -37,7 +37,7 @@ const cases: { adapter: () => WorkerAdapter; enabled: boolean; marker: string }[
     marker: '',
   },
   {
-    adapter: () => new AntigravityAdapter({ acknowledged: true }),
+    adapter: () => new AntigravityAdapter({ enabled: true }),
     enabled: process.env.ANAFOR_E2E_AGY === '1',
     marker: '',
   },
