@@ -216,6 +216,10 @@ describe('yetenek çözümleyici: inceleme düzeltmeleri (#123)', () => {
   it('Türkçe katlama, NFC ve tam sözcük', () => {
     const sigs = [{ keywords: ['güvenlik'], strength: 'strong' as const }];
     expect(matchStrength(sigs, 'GÜVENLİK denetimi', [])).toBe('strong');
+    const en = [{ keywords: ['security', 'API'], strength: 'strong' as const }];
+    expect(matchStrength(en, 'SECURITY ISSUE', [])).toBe('strong');
+    expect(matchStrength(en, 'call the api', [])).toBe('strong');
+    expect(matchStrength([{ keywords: ['ılık'], strength: 'weak' }], 'ILIK su', [])).toBe('weak');
     expect(matchStrength(sigs, 'güvenlik', [])).toBe('strong');
     expect(matchStrength([{ keywords: [''], strength: 'weak' }], 'fix bug.', [])).toBeNull();
   });

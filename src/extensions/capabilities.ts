@@ -78,8 +78,9 @@ export const LIMITS = {
   summary: 300,
 } as const;
 
-/** Karşılaştırma biçimi: NFC ve Türkçe kurallı küçük harf (İ/ı doğru katlanır). */
-const fold = (s: string) => s.normalize('NFC').toLocaleLowerCase('tr');
+/** Karşılaştırma biçimi: NFC, Türkçe kurallı küçük harf, noktasız ı → i. */
+// İ/I/ı/i birbirine eşlenir: Türkçe ve İngilizce anahtar sözcükler aynı metinde doğru eşleşir.
+const fold = (s: string) => s.normalize('NFC').toLocaleLowerCase('tr').replace(/ı/g, 'i');
 const WORD = /[\p{L}\p{M}\p{N}_]/u;
 
 /** Ölçüm bayat mı? İçerik değiştiyse, süre dolduysa ya da tarih geçersiz/ileride ise. */
