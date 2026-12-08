@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { acceptBaseline } from './protected-state.js';
 
 export type RiskTier = 'low' | 'medium' | 'high' | 'critical';
 export type OperationType =
@@ -85,7 +86,10 @@ export const policyPath = (anaforDir: string) => join(anaforDir, 'policy.json');
 /** Politika yoksa varsayılanı oluşturur; varsa dokunmaz. */
 export function ensurePolicy(anaforDir: string, projectId: string): OperationPolicy {
   const p = policyPath(anaforDir);
-  if (!existsSync(p)) writeFileSync(p, JSON.stringify(defaultPolicy(projectId), null, 2) + '\n');
+  if (!existsSync(p)) {
+    writeFileSync(p, JSON.stringify(defaultPolicy(projectId), null, 2) + '\n');
+    acceptBaseline(dirname(anaforDir), 'policy created', ['.anafor/policy.json']);
+  }
   return JSON.parse(readFileSync(p, 'utf8')) as OperationPolicy;
 }
 

@@ -1,3 +1,4 @@
+import { acceptBaseline } from './protected-state.js';
 import {
   appendFileSync,
   cpSync,
@@ -8,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { Store } from '../store/store.js';
 import { defaultPolicy, loadPolicy, policyPath, type OperationPolicy } from './policy.js';
 
@@ -52,6 +53,7 @@ export function migrateWorkerConfigs(root: string): string[] {
       if (cfg[key]) cfg[key] = canonical(cfg[key]);
     if (dirty) {
       writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+      acceptBaseline(root, 'migrate worker configs', [relative(root, file)]);
       changed.push(file);
     }
   }

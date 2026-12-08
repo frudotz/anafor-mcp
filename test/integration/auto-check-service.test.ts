@@ -1,3 +1,4 @@
+import { acceptBaseline } from '../../src/governance/protected-state.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -176,6 +177,7 @@ describe('auto_check via service and fake worker', () => {
         join(x.t.dir, 'anafor.config.json'),
         JSON.stringify({ auto_continue: { enabled: true, max: 1 } }),
       );
+      acceptBaseline(x.t.dir, 'test: user accept');
       const manual = await x.svc.jobRequestChanges(x.jobId, [], '[fake:partial]');
       await x.svc.jobWait([manual.job_id], 30);
       expect(x.store.getTask(x.task.task_id)?.correctionCount).toBe(1);

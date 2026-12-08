@@ -26,6 +26,17 @@ import { git } from '../git/git.js';
 import { compilePrompt } from '../core/prompt.js';
 import { resolveEffort } from '../core/token-profile.js';
 import { recordMemoryMetric } from '../governance/memory.js';
+import {
+  describeDiff,
+  diffEmpty,
+  diffProtected,
+  ensureBaseline,
+  loadBaseline,
+  restoreProtected,
+  securityAudit,
+  snapshot,
+  type ProtectedSnapshot,
+} from '../governance/protected-state.js';
 import { ACTIVE_JOB_STATES } from '../core/states.js';
 import { isRateLimitError } from '../core/rate-limit.js';
 import { detectTestCommand, generateTestEvidenceAsync } from '../governance/evidence.js';
@@ -104,8 +115,22 @@ export async function runJob(
   const adapter = adapters.get(job.worker);
   if (!adapter) return fail(`Bilinmeyen işçi: ${job.worker}`);
 
+  // Korunan durum (#110): işten ÖNCE de denetlenir. Temel kayıtla uyuşmayan (ör. önceki bir işten
+  // sonra arka planda değiştirilmiş) yetki ve ayar dosyalarıyla iş başlatılmaz.
+  const protectedBase = ensureBaseline(store.paths.root);
+  if (!protectedBase) return fail(m().service.protectedNoBaseline);
+  const preDiff = diffProtected(protectedBase, snapshot(store.paths.root));
+  if (!diffEmpty(preDiff)) return fail(m().service.protectedMismatch(describeDiff(preDiff)));
+
   // Yeni worktree'de bağımlılık kurulumu (config: worktree_setup).
   const config = loadConfig(store.paths.root);
+  // OS sandbox zorunluluğu (#110): yazma işleri sandbox'sız işçiye verilmez.
+  if (
+    config.security.require_os_sandbox &&
+    (job.role === 'implementation' || job.role === 'test') &&
+    adapter.capabilities().sandbox !== 'native'
+  )
+    return fail(m().service.osSandboxRequired(job.worker));
   const setup = config.worktree_setup;
   const failoverContinuation =
     job.parentJobId !== null && store.getJob(job.parentJobId)?.state === 'failed_over';
@@ -254,6 +279,9 @@ ${r.stderr ?? ''}`,
   const limitsBefore = currentLimits(account, opts.env);
   const startedMs = Date.now();
 
+  // Korunan durum (#110): işten önceki durum ve temel kayıt.
+  const protectedPre = { base: protectedBase, snap: snapshot(store.paths.root) };
+
   let handle: RunHandle;
   try {
     handle =
@@ -276,6 +304,7 @@ ${r.stderr ?? ''}`,
   let lastError: string | null = null;
   let lastErrorFatal = false;
   let rateResetAt: number | null = null;
+  let streamError: unknown = null;
   try {
     for await (const ev of handle.events) {
       appendFileSync(eventsFile, JSON.stringify({ ts: nowIso(), ...ev }) + '\n');
@@ -310,11 +339,36 @@ ${r.stderr ?? ''}`,
         store.patchJob(job.id, { usage });
       }
     }
+  } catch (e) {
+    // Olay akışı hatası korunan durum denetimini atlatmaz; denetimden sonra yeniden fırlatılır.
+    streamError = e;
   } finally {
     clearTimeout(timer);
   }
-  const outcome = await handle.done;
-  learnCost();
+  const outcome = streamError ? await handle.done.catch(() => null) : await handle.done;
+  if (!streamError) learnCost();
+
+  // Korunan durum (#110): iş bittikten sonra yetki ve ayar dosyaları temel kayıtla karşılaştırılır.
+  // Fark varsa (yönetici o sırada meşru bir yazım yapmadıysa) geri yüklenir ve iş başarısız sayılır.
+  let tampered: string | null;
+  try {
+    tampered = await checkProtectedAfterJob(store.paths.root, protectedPre);
+  } catch (e) {
+    // Denetim ya da geri yükleme başarısızsa iş başarısız sayılır (fail-closed).
+    tampered = `restore failed: ${(e as Error).message}`;
+  }
+  if (tampered) {
+    store.appendEvent(job.id, 'error', `protected_state_tampered: ${tampered}`);
+    securityAudit(store.paths.root, {
+      event: 'protected_state_tampered',
+      job_id: job.id,
+      task_id: job.taskId,
+      worker: job.worker,
+      detail: tampered,
+    });
+    return fail(m().service.protectedTampered(tampered));
+  }
+  if (streamError || !outcome) throw streamError;
 
   if (outcome.sessionRef) {
     store.patchJob(job.id, { sessionRef: outcome.sessionRef });
@@ -520,4 +574,38 @@ ${r.stderr ?? ''}`,
     settleTask(store, job.taskId);
     return store.mustGetJob(job.id);
   }
+}
+
+/**
+ * İşten sonra korunan durumu denetler (#110). Yalnız iş SÜRESİNCE olan ve Anafor'un meşru bir
+ * yazıcısından (temel kaydı güncelleyen) gelmeyen değişiklikler kurcalama sayılır; işler arasındaki
+ * kullanıcı düzenlemeleri bu denetimin konusu değildir (onları yetki kapısı ve `doctor` bildirir).
+ * Kurcalanan yollar işten önceki içeriğe (iş sırasında meşru güncellenenler temel kayda) döner.
+ */
+export async function checkProtectedAfterJob(
+  root: string,
+  pre: { snap: ProtectedSnapshot; base: ProtectedSnapshot },
+  settleMs = 300,
+): Promise<string | null> {
+  const tampered = () => {
+    const cur = snapshot(root);
+    const during = diffProtected(pre.snap, cur);
+    if (diffEmpty(during)) return null;
+    const baseNow = loadBaseline(root) ?? pre.base;
+    // Hedef: işten önceki durum + iş sırasında temel kayda meşru yansıyan güncellemeler.
+    const target: ProtectedSnapshot = { ...pre.snap };
+    for (const k of new Set([...Object.keys(baseNow), ...Object.keys(pre.base)])) {
+      if (baseNow[k]?.sha256 === pre.base[k]?.sha256) continue;
+      if (baseNow[k]) target[k] = baseNow[k];
+      else delete target[k];
+    }
+    const diff = diffProtected(target, cur);
+    return diffEmpty(diff) ? null : { target, diff };
+  };
+  if (!tampered()) return null;
+  await new Promise((r) => setTimeout(r, settleMs));
+  const t = tampered();
+  if (!t) return null;
+  restoreProtected(root, t.target);
+  return describeDiff(t.diff);
 }

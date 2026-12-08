@@ -107,7 +107,16 @@ export interface ClaudeLiteOptions {
   claudeConfigDir?: string;
   /** Testler için: işçi koruması hook giriş noktası (`null` = yok). */
   hookEntry?: string | null;
+  /** İşletim sistemi sandbox'ı (#110): `auto` (macOS/Linux'ta aç), `required` (açılamazsa başlama), `off`. */
+  osSandbox?: CirakOsSandbox;
+  /** Testler için platform. */
+  platform?: NodeJS.Platform;
 }
+
+export type CirakOsSandbox = 'auto' | 'required' | 'off';
+
+/** Claude Code sandbox'ını destekleyen platformlar (resmi belgeler: macOS, Linux, WSL2). */
+const SANDBOX_PLATFORMS: NodeJS.Platform[] = ['darwin', 'linux'];
 
 /**
  * İşçide kapatılan Claude Code yerleşik eklentileri (#107). `cc-plugin-privacy` (kimlik
@@ -191,6 +200,44 @@ export class CirakAdapter implements WorkerAdapter {
     this.plugins = opts.plugins ?? [];
     this.claudeConfigDir = opts.claudeConfigDir;
     this.hookEntry = opts.hookEntry;
+    this.osSandbox = opts.osSandbox ?? 'auto';
+    this.platform = opts.platform ?? process.platform;
+  }
+
+  private readonly osSandbox: CirakOsSandbox;
+  private readonly platform: NodeJS.Platform;
+
+  /**
+   * İşçi OS sandbox'ı GARANTİLİ mi? Yalnız `required` modunda (`failIfUnavailable`): `auto` modunda
+   * Claude Code sandbox kurulamazsa (ör. Linux'ta bubblewrap yoksa) sandbox'sız devam edebilir.
+   */
+  osSandboxActive(): boolean {
+    return (
+      this.osSandbox === 'required' &&
+      this.userConfig !== 'inherit' &&
+      SANDBOX_PLATFORMS.includes(this.platform)
+    );
+  }
+
+  /**
+   * Oturumluk Claude Code sandbox ayarı (#110). Bash/PowerShell komutları ve alt süreçleri yalnız
+   * çalışma dizinine yazabilir; Anafor'un `.anafor/` durumu işçinin worktree'si dışında kalır.
+   * Sandbox dışına yeniden deneme kapalı. `required` modunda sandbox kurulamazsa oturum açılmaz.
+   */
+  private sandboxSettings(): Record<string, unknown> | null {
+    if (this.osSandbox === 'off') return null;
+    if (!SANDBOX_PLATFORMS.includes(this.platform)) {
+      if (this.osSandbox === 'required')
+        throw new Error(
+          `cirak os_sandbox "required": Claude Code sandbox is not supported on ${this.platform}; use WSL2 or set workers.cirak.os_sandbox to "auto".`,
+        );
+      return null;
+    }
+    return {
+      enabled: true,
+      allowUnsandboxedCommands: false,
+      ...(this.osSandbox === 'required' ? { failIfUnavailable: true } : {}),
+    };
   }
 
   /**
@@ -218,8 +265,10 @@ export class CirakAdapter implements WorkerAdapter {
       if (this.plugins.includes(id)) continue;
       enabledPlugins[id] = false;
     }
+    const sandbox = this.sandboxSettings();
     return {
       enabledPlugins,
+      ...(sandbox ? { sandbox } : {}),
       hooks: {
         PreToolUse: [
           {
@@ -250,7 +299,7 @@ export class CirakAdapter implements WorkerAdapter {
       roles: ['implementation', 'review', 'analysis', 'test'],
       structuredOutput: 'native',
       resume: true,
-      sandbox: 'none',
+      sandbox: this.osSandboxActive() ? 'native' : 'none',
       writesFiles: true,
       costTier: 'low',
       maxConcurrency: this.maxConcurrency,
@@ -284,6 +333,13 @@ export class CirakAdapter implements WorkerAdapter {
       '--json-schema',
       schema,
       '--strict-mcp-config',
+      ...(this.userConfig === 'inherit' && this.osSandbox === 'required'
+        ? (() => {
+            throw new Error(
+              'cirak os_sandbox "required" needs user_config "isolate"; the sandbox settings are not applied in "inherit" mode.',
+            );
+          })()
+        : []),
       ...(this.userConfig !== 'inherit'
         ? [
             '--disable-slash-commands',

@@ -224,6 +224,26 @@ Kişisel CLI yapılandırmasını bilinçli olarak devralmak için ilgili işçi
 
 `routing_mode` varsayılan olarak `static` kalır ve `routing` listesini aynen kullanır. `adaptive` seçildiğinde, aynı rolde en az üç bitmiş işi olan işçiler kabul oranına göre öne alınır; daha az geçmişi olanlar listede bulundukları konumu korur. `worker_stats` MCP aracı (isteğe bağlı `role` filtresiyle) kabul, hata, değişiklik isteği, süre ve token ortalamalarını gösterir.
 
+### Korunan durum (yetki dosyaları)
+
+Yetki ve ayar dosyaları (`.anafor/policy.json`, `.anafor/config.json`, `anafor.config.json`, `.anafor/grants/*.json`) işçilere karşı korunur. **Birincil sınır işletim sistemi düzeyindeki izolasyondur.** Dosya bütünlüğü denetimi tek başına yeterli sayılmaz.
+
+| Katman | Ne yapar | Kapsam |
+| --- | --- | --- |
+| OS sandbox | Codex `workspace-write`: işçi yalnız kendi worktree'sine yazar. cirak: `workers.cirak.os_sandbox` Claude Code sandbox'ını açar (`auto` varsayılan; `required` sandbox kurulamazsa oturumu açmaz). Sandbox yalnız Bash/PowerShell komutlarını kapsar; Edit/Write araçlarını işçi koruması sınırlar. | Codex: Windows, macOS, Linux. cirak: macOS, Linux, WSL2; yerel Windows'ta yok. |
+| Sandbox zorunluluğu | `security.require_os_sandbox: true`: yazma işleri (implementation, test) yalnız OS sandbox'ı garantili işçilere verilir (Codex; cirak yalnız `os_sandbox: "required"` ile). | Tümü |
+| İşçi koruması | Araç çağrılarıyla `.anafor/` dosyalarına yazmayı ve yetki değiştiren `anafor` komutlarını (`grant`, `protect`, `roles set`, `capacity`, `migrate`, `setup`, `init`) engeller. | Tümü |
+| Yetki kapısı ve iş öncesi denetim | Dosyalar temel kayıttan (`.anafor/protected-baseline.json`) farklıysa `operation_authorize` karar vermez ve iş başlatılmaz. Kayıtta özeti olmayan grant'ler yok sayılır. Bozuk temel kayıt yeniden güvenilmez. | Tümü |
+| İş sonrası denetim | İş süresince yapılan değişiklikleri geri yükler, işi başarısız sayar, `.anafor/audit/security.jsonl` dosyasına `protected_state_tampered` yazar. Anafor'un meşru yazıcıları temel kaydı yalnız kendi yazdıkları yol için günceller. | Tümü |
+
+Temel kayıt **silinirse** ilk kullanım gibi yeniden oluşturulur (yalnız bozuk kayıt reddedilir); bu da aynı sınırın parçasıdır. `security.require_os_sandbox` yalnız yazma rollerini (implementation, test) kapsar; inceleme ve analiz işleri her işçiye verilebilir. Bir görev birleştirmesi `anafor.config.json` dosyasını değiştirirse sonraki işler kabul edilene kadar başlamaz: farkı inceleyin, işçinin yazdığı ayarı körü körüne kabul etmeyin.
+
+**Sınır:** OS sandbox'ı olmayan bir işçi (yerel Windows'ta cirak) kullanıcıyla aynı yetkiyle çalışır ve temel kayıt dosyasını da yeniden yazabilir. Böyle bir işçiye karşı bütünlük katmanları yalnız kazara ya da basit değişiklikleri yakalar; güvenlik sınırı değildir. Yetki dosyalarının korunması gerekiyorsa `security.require_os_sandbox: true` kullanın.
+
+Bu dosyaları kendiniz düzenlediyseniz kendi terminalinizde `anafor protect status` ile farkı görün, `anafor protect accept --yes` ile kabul edin. Kabul etmeden önce farkın sizin değişikliğiniz olduğunu doğrulayın. Ajanlar bu komutu çalıştırmaz; işçi koruması engeller. `anafor doctor` farkı ve projenin sistem geçici dizininde olmasını (Codex sandbox'ı orayı yazılabilir sayar) uyarı olarak gösterir.
+
+Benchmark ve test çalıştırmaları `ANAFOR_AUDIT_CONTEXT=bench|test` ile denetim kayıtlarını `.anafor/audit/<bağlam>/` altına yazar; gerçek denetim kaydı karışmaz.
+
 ## 6. Yönetişim (commit, push, merge, deploy)
 
 1. `checkpoint`: git durumunun kaydı. Çalışma ağacını değiştirmez.

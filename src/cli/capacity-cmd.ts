@@ -1,3 +1,4 @@
+import { acceptBaseline } from '../governance/protected-state.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { windowLabel, type AccountCapacity } from '../capacity/capacity.js';
@@ -83,6 +84,7 @@ export function runRecommend(root: string, ids: string[], apply: boolean): strin
     cfg.subscriptions = ids.filter((id) => SUBSCRIPTIONS.some((s) => s.id === id));
     cfg.routing = Object.fromEntries(Object.entries(rec.routing).filter(([, c]) => c.length));
     writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+    acceptBaseline(root, 'capacity apply', ['anafor.config.json']);
     out.push('', m().capacityCmd.applied);
   } else {
     out.push('', m().capacityCmd.applyHint);

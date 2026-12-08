@@ -41,6 +41,7 @@ export function defaultAdapters(
         allowedTools: cirak.allowed_tools,
         userConfig: cirak.user_config,
         plugins: cirak.plugins,
+        ...(cirak.os_sandbox ? { osSandbox: cirak.os_sandbox } : {}),
       }),
     ),
     new GeminiAdapter(

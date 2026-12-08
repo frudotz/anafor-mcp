@@ -1,3 +1,4 @@
+import { acceptBaseline } from '../../src/governance/protected-state.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -56,6 +57,8 @@ describe('runJob (sahte işçi)', () => {
     expect(store.listEvents(job.id).some((e) => e.type === 'memory')).toBe(true);
 
     writeFileSync(join(t.dir, 'anafor.config.json'), JSON.stringify({ memory_context: false }));
+    // Korunan durum (#110): elle düzenlenen ayar kullanıcı kabulüyle geçerli olur.
+    acceptBaseline(t.dir, 'test: user accept');
     const job2 = dispatch('[fake:ok] dosya oluştur');
     await runJob(store, job2.id, adapters);
     expect(readFileSync(join(store.paths.jobDir(job2.id), 'prompt.md'), 'utf8')).not.toMatch(
