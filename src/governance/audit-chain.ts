@@ -13,6 +13,7 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 
 /**
@@ -27,24 +28,67 @@ import { join } from 'node:path';
 
 const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 
-/** Kilit normalde milisaniyeler tutulur; bu süreden eski kilit, çökmüş yazıcıdan kalmıştır. */
-const LOCK_STALE_MS = 2_000;
-/** Bekleme bayatlık eşiğinden UZUN: çökmüş yazıcının kilidi beklerken aşılır. */
-const LOCK_WAIT_MS = 5_000;
+/**
+ * Kilit sahipliği (#131 L-a): kilit dosyası sahibinin süreç kimliğini, makinesini ve benzersiz bir
+ * belirteci taşır. Kilit yalnız şu durumlarda devralınır:
+ * - sahibi bu makinede ve süreci artık yok (çökmüş yazıcı): hemen;
+ * - içerik okunamıyor (sahibi belirteci yazamadan çöktü): kısa eşikten sonra;
+ * - sahibi yaşıyor ya da başka makinede: yalnız çok uzun süre (askıda kalmış süreç) sonra.
+ * Böylece yavaş ama canlı bir yazıcının kilidi (antivirüs, duraklatma) kırılmaz.
+ */
+const LOCK_UNREADABLE_MS = 2_000;
+const LOCK_HUNG_MS = 30_000;
+/** Bekleme, askıda kalma eşiğinden uzun: kilit alınamazsa kayıt yine yazılır, işaretlenir. */
+const LOCK_WAIT_MS = 35_000;
+
+interface LockOwner {
+  token: string;
+  pid: number;
+  host: string;
+}
 
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+function readOwner(path: string): LockOwner | null {
+  try {
+    const o = JSON.parse(readFileSync(path, 'utf8')) as Partial<LockOwner>;
+    return typeof o.token === 'string' && typeof o.pid === 'number' && typeof o.host === 'string'
+      ? (o as LockOwner)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Süreç yaşıyor mu (EPERM: yaşıyor, başka kullanıcının). */
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Kilit devralınabilir mi (sahiplik doğrulaması). */
+export function lockStale(owner: LockOwner | null, ageMs: number, host = hostname()): boolean {
+  if (!owner) return ageMs > LOCK_UNREADABLE_MS;
+  if (owner.host === host && !processAlive(owner.pid)) return true;
+  return ageMs > LOCK_HUNG_MS;
+}
+
 /**
- * Bayat kilidi devralır. Kilit önce benzersiz bir ada taşınır, sonra içeriği gözlenen belirteçle
- * karşılaştırılır: arada başka bir yazıcının taze kilidi taşındıysa geri konur (yarış, #131 L1).
+ * Bayat kilidi devralır. Kilit önce benzersiz bir ada taşınır, sonra sahibi gözlenenle
+ * karşılaştırılır: arada başka bir yazıcının kilidi taşındıysa ve yol boşsa geri konur.
  */
 function breakStale(lock: string): void {
-  let token: string;
+  let seen: string | null;
   try {
-    if (Date.now() - statSync(lock).mtimeMs <= LOCK_STALE_MS) return;
-    token = readFileSync(lock, 'utf8');
+    const owner = readOwner(lock);
+    if (!lockStale(owner, Date.now() - statSync(lock).mtimeMs)) return;
+    seen = owner?.token ?? null;
   } catch {
     return; // kilit bu arada kalktı
   }
@@ -55,7 +99,7 @@ function breakStale(lock: string): void {
     return; // başka bir bekleyen önce davrandı
   }
   try {
-    if (readFileSync(moved, 'utf8') !== token && !existsSync(lock)) renameSync(moved, lock);
+    if ((readOwner(moved)?.token ?? null) !== seen && !existsSync(lock)) renameSync(moved, lock);
     else unlinkSync(moved);
   } catch {
     // en kötü durumda kilit kalkar; zincir kırılırsa doctor görür
@@ -68,16 +112,30 @@ function breakStale(lock: string): void {
  */
 function withLock<T>(file: string, fn: (locked: boolean) => T): T {
   const lock = `${file}.lock`;
-  const token = randomUUID();
+  const me: LockOwner = { token: randomUUID(), pid: process.pid, host: hostname() };
   const deadline = Date.now() + LOCK_WAIT_MS;
   let fd: number | null = null;
   while (fd === null) {
     try {
       fd = openSync(lock, 'wx');
-      writeSync(fd, token);
     } catch {
       if (Date.now() > deadline) return fn(false);
       breakStale(lock);
+      sleepSync(20);
+      continue;
+    }
+    try {
+      writeSync(fd, JSON.stringify(me));
+    } catch {
+      // Sahiplik yazılamadı: kilit bırakılır, yeniden denenir (boş kilit kalmaz, #131 L-b).
+      closeSync(fd);
+      fd = null;
+      try {
+        unlinkSync(lock);
+      } catch {
+        // zaten kalkmış
+      }
+      if (Date.now() > deadline) return fn(false);
       sleepSync(20);
     }
   }
@@ -85,10 +143,13 @@ function withLock<T>(file: string, fn: (locked: boolean) => T): T {
     return fn(true);
   } finally {
     closeSync(fd);
-    try {
-      if (readFileSync(lock, 'utf8') === token) unlinkSync(lock);
-    } catch {
-      // kilit zaten kalkmış
+    // Yalnız kilit hâlâ bizimse kaldırılır.
+    if (readOwner(lock)?.token === me.token) {
+      try {
+        unlinkSync(lock);
+      } catch {
+        // zaten kalkmış
+      }
     }
   }
 }
