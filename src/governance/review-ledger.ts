@@ -29,6 +29,8 @@ export interface ReviewOutcome {
   /** Çözülmemiş en yüksek seviye (0 none … 4 critical); sonuç yoksa -1. */
   rank: number;
   findings: { severity: string; title: string; file: string | null }[];
+  /** Sonuçsuz bitiş kullanım/oran sınırından mı (#136 M2: yeniden deneme sınırına sayılmaz). */
+  rate_limited?: boolean;
 }
 
 export interface ReviewLedger {

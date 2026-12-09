@@ -537,8 +537,11 @@ const REVIEW_ABANDONED_STATES = new Set([
   'failed',
   'unknown',
 ]);
-/** Bir görevde yöneticinin iptal edebileceği en fazla inceleme (#136 M2). */
-const MAX_CANCELLED_REVIEWS = 2;
+/**
+ * Bir PR'da (aynı görev, aynı HEAD ya da ata commit; her görev) sonuçsuz kalabilecek en fazla inceleme
+ * (#136 M2). Kullanım/oran sınırıyla bitenler sayılmaz; iptal, süre aşımı ve süreç ölümü sayılır.
+ */
+const MAX_ABANDONED_REVIEWS = 2;
 const FINDING_RANK: Record<string, number> = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
 const RANK_NAME = ['none', 'low', 'medium', 'high', 'critical'] as const;
 const FULL_SHA = /^[a-f0-9]{40}$/;
@@ -785,11 +788,20 @@ export function reviewJobReasons(
     prFiles = list ? new Set(list.map((f) => f.replace(/\\/g, '/'))) : null;
     return prFiles;
   };
+  // Bulgu yolu git'in biçimine: ters bölü, baştaki ./, proje kökü öneki ve :satır soneki atılır.
+  const rootPrefix = ctx.root.replace(/\\/g, '/').replace(/\/?$/, '/').toLowerCase();
+  const pathOf = (f: string) => {
+    let p = f.replace(/\\/g, '/').replace(/:\d+(:\d+)?$/, '');
+    if (p.toLowerCase().startsWith(rootPrefix)) p = p.slice(rootPrefix.length);
+    return p.replace(/^(\.\/)+/, '');
+  };
+  // Kapanabilir ilişki: aynı görev ya da bulgunun HEAD'i birleştirilecek HEAD'in atası (düzeltme bu
+  // geçmişte). Yalnız dosya örtüşmesi engeller ama kapatmaz (#136 M3, 5. tur): yeniden denetim bu
+  // birleştirmenin önünü açar, bulgu kendi PR'ında açık kalır.
+  const closable = (o: ReviewOutcome) =>
+    o.task_id === input.task_id || norm(o.head) === head || strictAncestor(norm(o.head));
   const related = (o: ReviewOutcome) =>
-    o.task_id === input.task_id ||
-    norm(o.head) === head ||
-    strictAncestor(norm(o.head)) ||
-    o.findings.some((f) => !!f.file && filesOfPr()?.has(f.file.replace(/\\/g, '/')) === true);
+    closable(o) || o.findings.some((f) => !!f.file && filesOfPr()?.has(pathOf(f.file)) === true);
 
   // Açık bulgular: politika sınırının üstündeki (en geç high) bulgular HEAD değişince kaybolmaz.
   const carry = Math.min(SEVERITY_RANK.high, SEVERITY_RANK[maxAllowed] + 1);
@@ -797,8 +809,9 @@ export function reviewJobReasons(
   for (const o of outcomes.values()) {
     if (o.job_id === id || ledger.closed.has(o.job_id)) continue;
     if (o.rank < carry || norm(o.head) === head || !related(o)) continue;
-    if (prior.has(o.job_id)) closing.push(o.job_id);
-    else
+    if (prior.has(o.job_id)) {
+      if (closable(o)) closing.push(o.job_id);
+    } else
       r.push(
         `Açık '${RANK_NAME[o.rank]}' bulgu (${o.job_id}, görev ${o.task_id}); düzeltmeden sonra bu inceleme onu prior_job_ids ile yeniden denetlemeli.`,
       );
@@ -825,22 +838,22 @@ export function reviewJobReasons(
         !seen.has(rt.job_id) &&
         retried(rt, new Set([...seen, o.job_id])),
     );
-  let cancelled = 0;
+  let abandoned = 0;
   for (const o of outcomes.values()) {
     if (o.job_id === id || !REVIEW_ABANDONED_STATES.has(o.state) || o.rank >= 0) continue;
     if (ledger.closed.has(o.job_id) || !related(o)) continue;
-    if (o.state === 'cancelled' && o.task_id === input.task_id) cancelled++;
+    if (!o.rate_limited) abandoned++;
     if (!retried(o))
       r.push(
         `Sonuçsuz biten inceleme (${o.job_id}: ${o.state}) başarılı sayılmaz; aynı işçi ve aynı gönderimle yeniden çalıştırın (prior_job_ids: ${o.job_id}, retry_reason).`,
       );
-    else if (prior.has(o.job_id)) closing.push(o.job_id);
+    else if (prior.has(o.job_id) && closable(o)) closing.push(o.job_id);
   }
-  // Yöneticinin çalışan incelemeleri iptal edip yeniden denemesi sınırlıdır (M2): sınır aşılınca
-  // bu görev yönetici birleştirme istisnasını kullanamaz (insan incelemesiyle birleştirme açık kalır).
-  if (cancelled > MAX_CANCELLED_REVIEWS)
+  // Sonuçsuz bırakıp yeniden deneme sınırlıdır (M2): her görevde, bu PR'la ilişkili incelemeler
+  // sayılır. Sınır aşılınca yalnız yönetici birleştirme istisnası kapanır (insan incelemesi açık).
+  if (abandoned > MAX_ABANDONED_REVIEWS)
     r.push(
-      `Görevde ${cancelled} inceleme iptal edildi (sınır ${MAX_CANCELLED_REVIEWS}); yönetici birleştirme istisnası bu görevde kullanılamaz, insan incelemesiyle birleştirin.`,
+      `Bu PR'da ${abandoned} inceleme sonuçsuz kaldı (kullanım limiti hariç; sınır ${MAX_ABANDONED_REVIEWS}); yönetici birleştirme istisnası kullanılamaz, insan incelemesiyle birleştirin.`,
     );
   if (!r.length) ctx.onReviewClosure?.(closing);
   return r;

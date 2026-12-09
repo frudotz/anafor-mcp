@@ -117,11 +117,15 @@ export async function runJob(
   const eventsFile = join(artifactsDir, 'events.jsonl');
 
   // İnceleme geçmişi (#136): başlamış her inceleme işinin sonucu zincirli denetim kaydına yazılır.
+  let rateLimitedEnd = false;
   const ledger = () => {
     try {
       const j = store.mustGetJob(job.id);
       if (j.role === 'review' && j.reviewScope)
-        recordReviewOutcome(store.paths.auditDir, store.paths.projectId, reviewOutcomeOf(j));
+        recordReviewOutcome(store.paths.auditDir, store.paths.projectId, {
+          ...reviewOutcomeOf(j),
+          ...(rateLimitedEnd ? { rate_limited: true } : {}),
+        });
     } catch (e) {
       store.appendEvent(job.id, 'error', `review_ledger: ${(e as Error).message}`);
     }
@@ -617,6 +621,8 @@ ${r.stderr ?? ''}`,
             throw e;
           }
           if (next) {
+            // Devredilen inceleme geçmişte `failed_over` olarak kapanır (#136 M1, 5. tur).
+            ledger();
             settleTask(store, job.taskId);
             // #110 A0: devredilen iş de kesinti olarak gözlenir (kota/oran sınırı).
             recordJobObservation(store.paths.root, store.mustGetJob(job.id));
@@ -626,6 +632,7 @@ ${r.stderr ?? ''}`,
         }
       }
     }
+    rateLimitedEnd = rateLimited;
     return fail(
       `İşçi çıkış kodu ${outcome.exitCode}${lastError ? `: ${lastError}` : ''}`,
       'failed',

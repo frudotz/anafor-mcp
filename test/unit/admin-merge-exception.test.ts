@@ -526,10 +526,13 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     // Ata commit: dosya bilinmese de açık.
     const anc = high('J0', { taskId: 't-eski', reviewScope: { ...SCOPE, head: OLD } });
     expect(run([base(), anc], {}, { isAncestor: (a) => a === OLD })).toMatch(/\(J0/);
-    // Bu inceleme düzeltme sonrası HEAD'de yeniden denetledi: kapanır ve kapanış bildirilir.
-    let closed: string[] = [];
+    // Yeniden denetim yeni PR'ın önünü açar; yalnız dosya örtüşmesi olduğundan bulgu kapanmaz.
+    let closed: string[] = ['?'];
     const recheck = base({ inputs: { priorJobIds: ['J0'] } });
     expect(run([recheck, foreign], {}, { onReviewClosure: (ids) => (closed = ids) })).toBe('');
+    expect(closed).toEqual([]);
+    // Aynı görevde düzeltme sonrası yeniden denetim: kapanır ve kapanış bildirilir.
+    expect(run([recheck, old], {}, { onReviewClosure: (ids) => (closed = ids) })).toBe('');
     expect(closed).toEqual(['J0']);
     // Önceki bir yetkide kapatılmış: açık değil.
     expect(
@@ -639,14 +642,59 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
   });
 
   // M2 (4. tur): seçici iptal sınırlı; aşılırsa yalnız yönetici istisnası kapanır.
-  it('görevde ikiden fazla iptal edilen inceleme yönetici istisnasını kapatır', () => {
+  it('PR’da ikiden fazla sonuçsuz inceleme (her görev) yönetici istisnasını kapatır; kullanım limiti sayılmaz', () => {
     const jobs: ReviewJobView[] = [base()];
-    for (const n of [1, 2, 3]) {
-      jobs.push(base({ id: `C${n}`, state: 'cancelled', result: null }));
-      jobs.push(base({ id: `R${n}`, inputs: { priorJobIds: [`C${n}`], retryReason: 'yeniden' } }));
+    // Yardımcı görevlerde aynı HEAD: yine sayılır (#136 M2, 5. tur).
+    for (const [n, state] of [
+      [1, 'cancelled'],
+      [2, 'failed'],
+      [3, 'timed_out'],
+    ] as const) {
+      jobs.push(base({ id: `C${n}`, taskId: `yardımcı-${n}`, state, result: null }));
+      jobs.push(
+        base({
+          id: `R${n}`,
+          taskId: `yardımcı-${n}`,
+          inputs: { priorJobIds: [`C${n}`], retryReason: 'yeniden' },
+        }),
+      );
     }
     expect(run(jobs.slice(0, 5))).toBe('');
-    expect(run(jobs)).toMatch(/3 inceleme iptal edildi \(sınır 2\)/);
+    expect(run(jobs)).toMatch(/3 inceleme sonuçsuz kaldı \(kullanım limiti hariç; sınır 2\)/);
+    // Kullanım limitiyle biten sayılmaz.
+    const ledger = ledgerFor(jobs);
+    ledger.outcomes.set('C3', { ...ledger.outcomes.get('C3')!, rate_limited: true });
+    expect(run(jobs, {}, { reviewLedger: () => ledger })).toBe('');
+  });
+
+  // M1 (5. tur): devredilen inceleme sonuçsuz sayılmaz; yerine geçen iş normal incelemedir.
+  it('failed_over kaydı sonuçsuz sayılmaz', () => {
+    const parent = base({ id: 'J0', state: 'failed_over', result: null, workdir: '/wt/J1' });
+    const ledger = ledgerOf([outcome(base()), outcome(parent)]);
+    expect(run([base(), parent], {}, { reviewLedger: () => ledger })).toBe('');
+  });
+
+  // M3 (5. tur): yalnız dosya örtüşmesi engeller ama kapatmaz.
+  it('dosya örtüşmesiyle ilişkili başka PR bulgusu yeniden denetimle bu birleştirmeyi açar, kapanmaz', () => {
+    const other = high('J0', { taskId: 't-B', reviewScope: { ...SCOPE, head: OLD } }, 'critical');
+    other.result!.review.findings = [{ severity: 'critical', title: 'x', file: './src/a.ts:42' }];
+    expect(run([base(), other])).toMatch(/Açık 'critical' bulgu \(J0/);
+    let closed: string[] = ['?'];
+    const lists = base({ inputs: { priorJobIds: ['J0'] } });
+    expect(run([lists, other], {}, { onReviewClosure: (ids) => (closed = ids) })).toBe('');
+    expect(closed).toEqual([]);
+    // Aynı görevde ya da ata commit'te ise kapanır.
+    const anc = { ...other, taskId: 't1' };
+    expect(run([lists, anc], {}, { onReviewClosure: (ids) => (closed = ids) })).toBe('');
+    expect(closed).toEqual(['J0']);
+  });
+
+  it('bulgu yolu normalleştirilir (./, :satır, ters bölü, kök öneki)', () => {
+    for (const file of ['src\\a.ts', './src/a.ts:7:3', 'C:/repo/src/a.ts']) {
+      const other = high('J0', { taskId: 't-B', reviewScope: { ...SCOPE, head: OLD } });
+      other.result!.review.findings = [{ severity: 'high', title: 'x', file }];
+      expect(run([base(), other], {}, { root: 'C:/repo' })).toMatch(/Açık 'high' bulgu \(J0/);
+    }
   });
 
   // M3 (4. tur): bitiş kaydı düşmeden öldürülen inceleme geçmişte sonuçsuz kalır.
