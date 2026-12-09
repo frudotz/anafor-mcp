@@ -24,7 +24,15 @@ import {
 import { nowIso } from '../core/ids.js';
 import { memoryContext } from '../core/memory-context.js';
 import { applyDepCache } from '../git/dep-cache.js';
-import { git } from '../git/git.js';
+import { git, isGitRepo } from '../git/git.js';
+import { reviewOutcomeOf } from '../governance/operations.js';
+import { recordReviewOutcome, recordReviewStarted } from '../governance/review-ledger.js';
+import {
+  captureReviewScope,
+  confirmReviewScope,
+  scopeDiffStat,
+  type ReviewScope,
+} from '../governance/review-scope.js';
 import { type McpGrant, trustedGrants } from '../extensions/mcp-trust.js';
 import { compilePrompt } from '../core/prompt.js';
 import { resolveEffort } from '../core/token-profile.js';
@@ -108,6 +116,20 @@ export async function runJob(
   mkdirSync(artifactsDir, { recursive: true });
   const eventsFile = join(artifactsDir, 'events.jsonl');
 
+  // İnceleme geçmişi (#136): başlamış her inceleme işinin sonucu zincirli denetim kaydına yazılır.
+  let rateLimitedEnd = false;
+  const ledger = () => {
+    try {
+      const j = store.mustGetJob(job.id);
+      if (j.role === 'review' && j.reviewScope)
+        recordReviewOutcome(store.paths.auditDir, store.paths.projectId, {
+          ...reviewOutcomeOf(j),
+          ...(rateLimitedEnd ? { rate_limited: true } : {}),
+        });
+    } catch (e) {
+      store.appendEvent(job.id, 'error', `review_ledger: ${(e as Error).message}`);
+    }
+  };
   // `source`: Anafor'un kendi bildiği kesinti kaynağı (#110, #122; ölçüm). İleti metnine bağlı değildir.
   const fail = (
     error: string,
@@ -117,6 +139,7 @@ export async function runJob(
     store.appendEvent(job.id, 'error', error);
     if (source) store.appendEvent(job.id, 'failure_source', source);
     tryTransition(() => store.transitionJob(job.id, to, { error, endedAt: nowIso() }));
+    ledger();
     settleTask(store, job.taskId);
     const done = store.mustGetJob(job.id);
     recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt
@@ -307,6 +330,45 @@ ${r.stderr ?? ''}`,
     store.appendEvent(job.id, 'verify_commands', verifyCommands.join(' | '));
   // Test çerçeveleri snapshot ya da önbellek yazabilir: iş öncesi durum, sonda karşılaştırılır.
   const verifyBefore = verifyCommands.length ? gitStatusLines(job.workdir) : null;
+  // Yeniden denetlenecek önceki inceleme bulguları (#136 M2).
+  const priorFindings =
+    job.role === 'review'
+      ? (job.inputs.priorJobIds ?? []).flatMap(
+          (id) => store.getJob(id)?.result?.review.findings ?? [],
+        )
+      : [];
+  // İncelenen ağaç (#136 F1/F2): gönderimde değil iş başlarken okunur, iş bitince yeniden denetlenir.
+  let reviewContext = job.inputs.reviewContext;
+  let reviewScope: ReviewScope | null = null;
+  if (job.role === 'review' && isGitRepo(job.workdir)) {
+    const target = job.inputs.targetJobId ? store.getJob(job.inputs.targetJobId) : null;
+    reviewScope = captureReviewScope(job.workdir, job.inputs.reviewBase, target?.baseSha ?? null);
+    store.patchJob(job.id, { reviewScope });
+    // Başlangıç kaydı (#136 M3): süreç bitiş kaydından önce ölse de inceleme geçmişte kalır.
+    try {
+      recordReviewStarted(
+        store.paths.auditDir,
+        store.paths.projectId,
+        reviewOutcomeOf(store.mustGetJob(job.id)),
+      );
+    } catch (e) {
+      return fail(`review_ledger: ${(e as Error).message}`, 'failed', 'environment');
+    }
+    store.appendEvent(
+      job.id,
+      'review_scope',
+      `head=${reviewScope.head ?? '?'} base=${reviewScope.base ?? '?'} clean=${reviewScope.clean}`,
+    );
+    if (job.inputs.reviewBase) {
+      const range = `${reviewScope.base?.slice(0, 12) ?? '?'}...${reviewScope.head?.slice(0, 12) ?? '?'}`;
+      const stat = scopeDiffStat(job.workdir, reviewScope) || '(fark yok)';
+      const prior = reviewContext ? `\n\n${reviewContext.diffSummary}` : '';
+      reviewContext = {
+        ...(reviewContext ?? {}),
+        diffSummary: `İnceleme aralığı ${range} (${job.inputs.reviewBase}); bu aralıktaki tüm değişiklikleri incele (git diff ${range}):\n${stat}${prior}`,
+      };
+    }
+  }
   const prompt = compilePrompt(task, job, {
     ...(verifyCommands.length ? { verifyCommands } : {}),
     ...(networkApplied ? { network: true } : {}),
@@ -315,7 +377,8 @@ ${r.stderr ?? ''}`,
     ...(job.inputs.findings ? { findings: job.inputs.findings } : {}),
     ...(prompted ? { schemaText: readFileSync(WORKER_RESULT_SCHEMA_PATH, 'utf8') } : {}),
     ...(environment ? { environment } : {}),
-    ...(job.inputs.reviewContext ? { reviewContext: job.inputs.reviewContext } : {}),
+    ...(reviewContext ? { reviewContext } : {}),
+    ...(priorFindings.length ? { priorFindings } : {}),
   });
   writeFileSync(join(artifactsDir, 'prompt.md'), prompt);
 
@@ -558,6 +621,8 @@ ${r.stderr ?? ''}`,
             throw e;
           }
           if (next) {
+            // Devredilen inceleme geçmişte `failed_over` olarak kapanır (#136 M1, 5. tur).
+            ledger();
             settleTask(store, job.taskId);
             // #110 A0: devredilen iş de kesinti olarak gözlenir (kota/oran sınırı).
             recordJobObservation(store.paths.root, store.mustGetJob(job.id));
@@ -567,6 +632,7 @@ ${r.stderr ?? ''}`,
         }
       }
     }
+    rateLimitedEnd = rateLimited;
     return fail(
       `İşçi çıkış kodu ${outcome.exitCode}${lastError ? `: ${lastError}` : ''}`,
       'failed',
@@ -626,6 +692,8 @@ ${r.stderr ?? ''}`,
       store.appendEvent(job.id, 'auto_check', 'Test komutu bulunamadı; otomatik kontrol atlandı');
     }
   }
+  if (reviewScope)
+    store.patchJob(job.id, { reviewScope: confirmReviewScope(job.workdir, reviewScope) });
   store.transitionJob(job.id, 'needs_review', {
     result: v.value,
     warnings: resultWarnings,
@@ -646,6 +714,7 @@ ${r.stderr ?? ''}`,
       );
     })(),
   });
+  ledger();
   settleTask(store, job.taskId);
   const done = store.mustGetJob(job.id);
   recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt
@@ -677,6 +746,7 @@ ${r.stderr ?? ''}`,
   function invalid(error: string): Job {
     store.appendEvent(job.id, 'error', `invalid_output: ${error}`);
     store.transitionJob(job.id, 'invalid_output', { error, endedAt: nowIso() });
+    ledger();
     settleTask(store, job.taskId);
     const done = store.mustGetJob(job.id);
     recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt

@@ -215,6 +215,24 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
         new_session: z.boolean().optional().describe(f.newSession),
         target_job_id: z.string().optional().describe(f.targetJobId),
         network: z.boolean().optional().describe(f.network),
+        review_base: z
+          .string()
+          .optional()
+          .describe(
+            'Review only: base ref of the reviewed range, e.g. origin/main. The job reviews merge-base(ref, HEAD)...HEAD of a clean workspace; required for a review used by an admin merge (#119).',
+          ),
+        retry_reason: z
+          .string()
+          .optional()
+          .describe(
+            'Review only, with prior_job_ids: why an earlier review that ended without a result (cancelled, timed out, invalid output, failed) is re-run. A retry must use the same worker and the same instructions; the reason is kept in the audit log (#136).',
+          ),
+        prior_job_ids: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Review only: earlier review job ids whose findings this review must re-check. High or critical findings of reviews on earlier heads block an admin merge until a review on the merged head re-checks them (#136).',
+          ),
       },
     },
     (a) =>
@@ -231,6 +249,9 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
             ...(a.files ? { files: a.files } : {}),
             ...(a.refs ? { refs: a.refs } : {}),
             ...(a.network ? { network: true } : {}),
+            ...(a.review_base ? { reviewBase: a.review_base } : {}),
+            ...(a.prior_job_ids ? { priorJobIds: a.prior_job_ids } : {}),
+            ...(a.retry_reason !== undefined ? { retryReason: a.retry_reason } : {}),
           },
           newSession: a.new_session,
           targetJobId: a.target_job_id,
@@ -431,6 +452,12 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
     independent_review_evidence: z.string().optional(),
     reviewed_commit: z.string().optional(),
     unresolved_max_severity: z.enum(['none', 'low', 'medium', 'high', 'critical']).optional(),
+    review_job_id: z
+      .string()
+      .optional()
+      .describe(
+        'Anafor review job id; required for admin_override. The job must be a completed review of this task, by a worker other than the developers, started on the merged HEAD; unresolved severity is computed from its findings (#119).',
+      ),
   };
 
   registerTool(

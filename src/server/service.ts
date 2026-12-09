@@ -1,4 +1,6 @@
 import type { MergeFacts } from '../governance/github-verify.js';
+import { REVIEW_BASE_SAFE } from '../governance/review-scope.js';
+import { readReviewLedger, recordReviewOutcome } from '../governance/review-ledger.js';
 import { defaultAdapters, type AdapterRegistry } from '../adapters/registry.js';
 import { isAllowedAgyModel } from '../adapters/google.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
@@ -48,6 +50,7 @@ import {
   authorizeOperation,
   recordMergeAuthorization,
   recordOperation,
+  reviewOutcomeOf,
   type OperationInput,
   type RecordInput,
 } from '../governance/operations.js';
@@ -846,6 +849,31 @@ export class AnaforService {
       if (!reuse) sessionRef = null; // yeni worktree = yeni oturum
     }
 
+    const reviewBase = input.inputs?.reviewBase;
+    if (reviewBase !== undefined && (input.role !== 'review' || !REVIEW_BASE_SAFE.test(reviewBase)))
+      throw new ServiceError(
+        'VALIDATION_FAILED',
+        'review_base yalnız inceleme işinde ve geçerli bir ref (ör. origin/main) olarak verilir.',
+      );
+    const priorIds = input.inputs?.priorJobIds;
+    if (
+      priorIds !== undefined &&
+      (input.role !== 'review' || priorIds.some((id) => this.store.getJob(id)?.role !== 'review'))
+    )
+      throw new ServiceError(
+        'VALIDATION_FAILED',
+        'prior_job_ids yalnız inceleme işinde ve mevcut inceleme işlerinin kimlikleriyle verilir.',
+      );
+    const retryReason = input.inputs?.retryReason;
+    if (
+      retryReason !== undefined &&
+      (input.role !== 'review' || !retryReason.trim() || !priorIds?.length)
+    )
+      throw new ServiceError(
+        'VALIDATION_FAILED',
+        'retry_reason yalnız prior_job_ids verilen inceleme işinde ve boş olmayan metin olarak verilir.',
+      );
+
     const jobId = newId('J');
     let workdir = root;
     let branch: string | null = null;
@@ -1561,6 +1589,16 @@ export class AnaforService {
           }),
         );
         this.guard(() => this.store.appendEvent(j.id, 'failure_source', 'environment'));
+        // Yetim inceleme de geçmişe sonuçsuz olarak yazılır (#136 M3).
+        const done = this.store.getJob(j.id);
+        if (done?.role === 'review' && done.reviewScope)
+          this.guard(() =>
+            recordReviewOutcome(
+              this.store.paths.auditDir,
+              this.store.paths.projectId,
+              reviewOutcomeOf(done),
+            ),
+          );
         this.settleTask(j.taskId);
         notes.push(`${j.id} → failed (orphaned)`);
       }
@@ -1612,6 +1650,7 @@ export class AnaforService {
       .listJobs({ taskId: input.task_id })
       .filter((j) => j.role === 'implementation' && j.endedAt);
     let facts: MergeFacts | null = null;
+    let closing: string[] = [];
     reasons.push(
       ...authorizeOperation(input, {
         root: this.store.paths.root,
@@ -1629,13 +1668,20 @@ export class AnaforService {
           ),
         ],
         onGithubFacts: (f) => (facts = f),
+        jobs: () => this.store.listJobs(),
+        reviewLedger: () => readReviewLedger(this.store.paths.auditDir),
+        onReviewClosure: (ids) => (closing = ids),
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
     // #134 M3: doğrulanan GitHub olguları denetim zincirine; kayıt bu HEAD'e bağlanır.
     if (!reasons.length && input.admin_override && facts)
-      recordMergeAuthorization(this.store.paths.auditDir, input, facts, {
-        projectId: this.store.paths.projectId,
-      });
+      recordMergeAuthorization(
+        this.store.paths.auditDir,
+        input,
+        facts,
+        { projectId: this.store.paths.projectId },
+        input.review_job_id ? { job_id: input.review_job_id, rechecked: closing } : undefined,
+      );
     return {
       authorized: reasons.length === 0,
       operation: input.operation,

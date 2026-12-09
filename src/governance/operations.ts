@@ -3,6 +3,9 @@ import { appendChained } from './audit-chain.js';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
 import { auditDirFor } from '../core/audit-path.js';
+import { onlyMissingChecks } from '../core/accept.js';
+import { git } from '../git/git.js';
+import { type ReviewLedger, type ReviewOutcome, sha256 } from './review-ledger.js';
 import { defaultGh, type GhRunner, type MergeFacts, verifyMergeState } from './github-verify.js';
 import type {
   FindingSeverity,
@@ -55,6 +58,8 @@ export interface OperationInput {
   /** İncelemenin yapıldığı commit; commit_hash ile aynı olmalı. */
   reviewed_commit?: string | undefined;
   unresolved_max_severity?: FindingSeverity | undefined;
+  /** Bağımsız incelemeyi yapan Anafor inceleme işinin kimliği (#119 adım 3). */
+  review_job_id?: string | undefined;
 }
 
 export interface AuthorizeContext {
@@ -75,6 +80,18 @@ export interface AuthorizeContext {
   github?: GhRunner | false;
   /** Doğrulanan GitHub olguları (#134 M3): yetki kaydına yazılır. */
   onGithubFacts?: (facts: MergeFacts | null) => void;
+  /** Projenin TÜM işleri (her rol, her görev; #119 adım 3, #136): servis depodan verir. */
+  jobs?: () => ReviewJobView[];
+  /** Zincirli denetim kaydındaki inceleme geçmişi (#136). */
+  reviewLedger?: () => ReviewLedger | null;
+  /** PR'ın değiştirdiği dosyalar (`base...head`; test için); varsayılan yerel git. */
+  prFiles?: (base: string, head: string) => string[] | null;
+  /** Yetki verilirse bu incelemeyle kapanan önceki inceleme işleri (#136): yetki kaydına yazılır. */
+  onReviewClosure?: (ids: string[]) => void;
+  /** PR birleştirme tabanı (test için); varsayılan GitHub `compare`. */
+  reviewMergeBase?: (input: OperationInput) => string | null;
+  /** `a`, `b`'nin atası mı (test için); varsayılan yerel git. */
+  isAncestor?: (a: string, b: string) => boolean;
 }
 
 const GIT_OPS: OperationType[] = [
@@ -283,6 +300,7 @@ export function adminMergeReasons(input: OperationInput, ctx: AuthorizeContext):
     r.push(`Çözülmemiş '${sev}' seviyesinde bulgu varken birleştirilemez.`);
 
   r.push(...reviewEvidenceReasons(ctx.root, input));
+  r.push(...reviewJobReasons(input, ctx, ex.max_unresolved_severity));
   if (ctx.github !== false) {
     const v = verifyMergeState(input, ctx.github ?? defaultGh);
     ctx.onGithubFacts?.(v.facts);
@@ -403,6 +421,8 @@ export function recordMergeAuthorization(
   input: { task_id: string; pr_number?: number | undefined; actor?: string | undefined },
   facts: MergeFacts,
   ctx: { projectId: string },
+  /** Yetkiye esas inceleme ve onun yeniden denetleyip kapattığı önceki inceleme işleri (#136). */
+  review?: { job_id: string; rechecked: string[] },
 ): void {
   const dir = auditDirFor(auditDir);
   mkdirSync(dir, { recursive: true });
@@ -414,6 +434,7 @@ export function recordMergeAuthorization(
     task_id: input.task_id,
     actor: input.actor ?? null,
     github: facts,
+    ...(review ? { review } : {}),
   });
 }
 
@@ -458,4 +479,382 @@ function authorizedHead(file: string, taskId: string, hash: string): boolean {
       open = false;
   }
   return open;
+}
+
+/** İş kaydının karar için gereken alanları (#119 adım 3, #136); depo türünden bağımsız. */
+export interface ReviewJobView {
+  id: string;
+  taskId: string;
+  role: string;
+  worker: string;
+  state: string;
+  baseSha: string | null;
+  instructions?: string;
+  model?: string | null;
+  timeoutS?: number;
+  /** Çalışma alanı (#136 M3): yönetici birleştirmesi için işe ayrılmış worktree gerekir. */
+  workspaceMode?: string;
+  workdir?: string;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  inputs?: {
+    priorJobIds?: string[] | undefined;
+    targetJobId?: string | undefined;
+    retryReason?: string | undefined;
+    reviewBase?: string | undefined;
+    files?: string[] | undefined;
+    refs?: string[] | undefined;
+    network?: boolean | undefined;
+  } | null;
+  /** İşin incelediği ağaç (#136 F1/F2): başta okunur, sonda doğrulanır. */
+  reviewScope: {
+    head: string | null;
+    base: string | null;
+    clean: boolean;
+    verified: boolean | null;
+    invalid_reason?: string | undefined;
+  } | null;
+  result: {
+    status: string;
+    requirements_missing?: string[];
+    review: {
+      level: string;
+      critical_count?: number;
+      findings: { severity: string; title?: string; file?: string | null }[];
+    };
+  } | null;
+}
+
+/** İnceleme sonucu bu durumlarda tamamlanmış sayılır. */
+const REVIEW_DONE_STATES = new Set(['needs_review', 'approved', 'merged']);
+/** Bu durumdaki inceleme işi henüz sonuç vermemiştir; birleştirme beklemelidir (#136 F4). */
+const REVIEW_ACTIVE_STATES = new Set(['queued', 'starting', 'running', 'validating']);
+/** Sonuçsuz biten inceleme: başarılı sayılmaz; yalnız aynı işçi ve talimatla yeniden denenir. */
+const REVIEW_ABANDONED_STATES = new Set([
+  'cancelled',
+  'timed_out',
+  'invalid_output',
+  'failed',
+  'unknown',
+]);
+/**
+ * Bir PR'da (aynı görev, aynı HEAD ya da ata commit; her görev) sonuçsuz kalabilecek en fazla inceleme
+ * (#136 M2). Kullanım/oran sınırıyla bitenler sayılmaz; iptal, süre aşımı ve süreç ölümü sayılır.
+ */
+const MAX_ABANDONED_REVIEWS = 2;
+const FINDING_RANK: Record<string, number> = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
+const RANK_NAME = ['none', 'low', 'medium', 'high', 'critical'] as const;
+const FULL_SHA = /^[a-f0-9]{40}$/;
+
+/**
+ * Bir inceleme sonucunun çözülmemiş en yüksek seviyesi (#136 F5). Bilinmeyen seviye kritik sayılır;
+ * `critical_count` sıfır değilse (bulgu listesinde kritik olmasa bile) kritik; karşılanmamış kabul
+ * ölçütü (yalnız "testler çalıştırılamadı" maddeleri hariç) en az medium. `info` bulgu değildir.
+ */
+export function reviewResultRank(res: NonNullable<ReviewJobView['result']>): number {
+  // Yalnız tanımlı seviyeler (#136 L1): `toString` gibi miras anahtarlar da bilinmeyen = kritik.
+  const rankOf = (sev: string) => (Object.hasOwn(FINDING_RANK, sev) ? FINDING_RANK[sev]! : 4);
+  let rank = Math.max(0, ...res.review.findings.map((f) => rankOf(f.severity)));
+  const cc = res.review.critical_count;
+  if (cc !== undefined && cc !== 0) rank = 4;
+  const missing = (res.requirements_missing ?? []).filter((i) => !onlyMissingChecks([i]));
+  if (missing.length) rank = Math.max(rank, SEVERITY_RANK.medium);
+  return rank;
+}
+
+/**
+ * Gönderim parmak izi (#136 M2): yeniden deneme bununla aynı olmalı; daha zayıf model, dar dosya
+ * kümesi, farklı taban ya da kısa süre sınırıyla "daha elverişli" sonuç aranamaz.
+ */
+export function dispatchFingerprint(j: ReviewJobView & { instructions: string }): string {
+  return sha256(
+    JSON.stringify({
+      instructions: j.instructions,
+      model: j.model ?? null,
+      review_base: j.inputs?.reviewBase ?? null,
+      files: j.inputs?.files ?? [],
+      refs: j.inputs?.refs ?? [],
+      network: j.inputs?.network === true,
+      timeout_s: j.timeoutS ?? null,
+      workspace: j.workspaceMode ?? null,
+    }),
+  );
+}
+
+/** Denetim kaydına yazılacak inceleme sonucu (#136). */
+export function reviewOutcomeOf(j: ReviewJobView & { instructions: string }): ReviewOutcome {
+  return {
+    job_id: j.id,
+    task_id: j.taskId,
+    worker: j.worker,
+    state: j.state,
+    head: j.reviewScope?.head ?? null,
+    base: j.reviewScope?.base ?? null,
+    verified: j.reviewScope?.verified ?? null,
+    dispatch_sha256: dispatchFingerprint(j),
+    prior_job_ids: j.inputs?.priorJobIds ?? [],
+    retry_reason: j.inputs?.retryReason ?? null,
+    rank: j.result ? reviewResultRank(j.result) : -1,
+    findings: (j.result?.review.findings ?? []).map((f) => ({
+      severity: f.severity,
+      title: f.title ?? '',
+      file: f.file ?? null,
+    })),
+  };
+}
+
+/** PR'ın GitHub'daki birleştirme tabanı (`compare base...head`); okunamazsa null. */
+function githubMergeBase(gh: GhRunner, input: OperationInput): string | null {
+  const repo = input.repository ?? '';
+  const base = input.base_branch ?? '';
+  const head = (input.commit_hash ?? '').toLowerCase();
+  if (
+    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ||
+    !/^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+$/.test(base)
+  )
+    return null;
+  if (!FULL_SHA.test(head)) return null;
+  const r = gh([
+    'api',
+    `repos/${repo}/compare/${base}...${head}`,
+    '--jq',
+    '.merge_base_commit.sha',
+  ]);
+  const sha = r.stdout.trim().toLowerCase();
+  return r.code === 0 && FULL_SHA.test(sha) ? sha : null;
+}
+
+/**
+ * İnceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136). İnceleme GEÇMİŞİ zincirli denetim
+ * kaydından okunur (durum veritabanındaki kayıtlar silinse ya da değişse de geçmiş kalır):
+ * - aynı görev, `review` rolü, tamamlanmış sonuç, geliştiricilerden farklı işçi; denetim kaydıyla
+ *   tutarlı; yalnız kendisine ayrılmış worktree'de çalışmış (hedefli ya da paylaşılan değil);
+ * - kapsamı DOĞRULANMIŞ: başta ve sonda aynı HEAD = birleştirilecek commit, temiz ağaç; aralık PR'ın
+ *   GitHub birleştirme tabanını kapsar;
+ * - aynı HEAD'deki tüm incelemelerin en yüksek seviyesi esastır (F4); süren inceleme beklenir;
+ * - açık yüksek/kritik bulgular (her görev, her PR, her HEAD) iptal, zaman aşımı, yeni görev ya da
+ *   yeni PR ile kaybolmaz: yalnız düzeltme SONRASI (başka bir HEAD'de) bu inceleme onları
+ *   `prior_job_ids` ile yeniden denetlerse kapanır; kapanış yetki kaydına yazılır;
+ * - sonuçsuz biten inceleme başarılı sayılmaz; yalnız aynı işçi ve aynı talimatla, gerekçeli
+ *   (`retry_reason`) bir yeniden denemeyle aşılır: daha elverişli inceleyici ya da kapsam seçilemez.
+ * Kullanıcı onayı istisnası YOKTUR: yönetici kendi kendini onaylayamaz.
+ */
+export function reviewJobReasons(
+  input: OperationInput,
+  ctx: AuthorizeContext,
+  maxAllowed: FindingSeverity,
+): string[] {
+  const id = (input.review_job_id ?? '').trim();
+  if (!id) return ['review_job_id gerekli: bağımsız inceleme bir Anafor inceleme işinden gelmeli.'];
+  const norm = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+  const jobs = ctx.jobs?.() ?? [];
+  const job = jobs.find((j) => j.id === id && j.taskId === input.task_id && j.role === 'review');
+  if (!job) return [`İnceleme işi bu görevde bulunamadı ya da bir inceleme işi değil: ${id}.`];
+  const ledger = ctx.reviewLedger?.() ?? null;
+  if (!ledger) return ['İnceleme geçmişi (denetim kaydı) okunamadı.'];
+  if (!ledger.intact)
+    return [
+      `Denetim kaydı zinciri bozuk (satır ${ledger.broken.join(', ')}); inceleme geçmişine güvenilemez.`,
+    ];
+  const r: string[] = [];
+  if (!REVIEW_DONE_STATES.has(job.state)) r.push(`İnceleme işi tamamlanmamış (${job.state}).`);
+  const res = job.result;
+  if (!res || res.status !== 'completed' || res.review.level === 'none')
+    r.push('İnceleme işinin tamamlanmış bir inceleme sonucu yok.');
+  const worker = norm(job.worker);
+  const developers = [input.actor, ...(ctx.developers ?? [])].map(norm).filter(Boolean);
+  if (developers.some((d) => worker === d || worker.startsWith(d) || d.startsWith(worker)))
+    r.push('İnceleme işini yapan işçi, kodu geliştiren veya birleştiren ajandan bağımsız olmalı.');
+  if (norm(input.reviewer) && norm(input.reviewer) !== worker)
+    r.push(`Beyan edilen inceleyici '${input.reviewer}', inceleme işinin işçisi '${job.worker}'.`);
+
+  // Denetim kaydıyla tutarlılık: durum veritabanı tek başına kanıt değildir.
+  const own = ledger.outcomes.get(id);
+  if (!own) r.push('İnceleme işinin sonucu denetim kaydında yok; geçmişi doğrulanamıyor.');
+  else if (
+    own.state !== 'needs_review' ||
+    own.worker !== job.worker ||
+    norm(own.head) !== norm(job.reviewScope?.head) ||
+    own.verified !== (job.reviewScope?.verified ?? null) ||
+    own.rank !== (res ? reviewResultRank(res) : -1) ||
+    (job.instructions !== undefined &&
+      own.dispatch_sha256 !== dispatchFingerprint({ ...job, instructions: job.instructions }))
+  )
+    r.push('İnceleme işinin kaydı denetim kaydıyla uyuşmuyor.');
+
+  // M3: yalnız bu işe ayrılmış worktree; başka hiçbir iş (her rol) aynı dizini kullanmamış.
+  if (job.workspaceMode !== 'worktree' || !job.workdir || job.inputs?.targetJobId)
+    r.push(
+      'İnceleme işi kendisine ayrılmış bir worktree’de çalışmalı (workspace: "worktree", hedef iş olmadan); paylaşılan dizinde dosyalar inceleme sırasında değiştirilebilir.',
+    );
+  else {
+    const shared = jobs.filter(
+      (o) => o.id !== job.id && o.state !== 'failed_over' && norm(o.workdir) === norm(job.workdir),
+    );
+    if (shared.length)
+      r.push(
+        `İnceleme işinin worktree'si başka işlerce de kullanıldı (${shared.map((o) => o.id).join(', ')}); yeni oturumla (new_session) yeni bir inceleme başlatın.`,
+      );
+  }
+
+  const head = norm(input.commit_hash);
+  const sc = job.reviewScope;
+  if (!sc) {
+    r.push(
+      'İnceleme işinin incelediği ağaç kaydı yok; review_base ile yeni bir inceleme işi başlatın.',
+    );
+  } else {
+    if (!FULL_SHA.test(norm(sc.head)) || norm(sc.head) !== head)
+      r.push(
+        'İnceleme işi birleştirilecek HEAD üzerinde çalışmadı; değişiklikten sonra inceleme tekrarlanmalı.',
+      );
+    if (sc.verified !== true)
+      r.push(`İnceleme kapsamı doğrulanmadı: ${sc.invalid_reason ?? 'iş bitiş denetimi yok'}.`);
+    const base = norm(sc.base);
+    if (FULL_SHA.test(base)) {
+      const gh = ctx.github === false ? null : (ctx.github ?? defaultGh);
+      const mb = ctx.reviewMergeBase
+        ? ctx.reviewMergeBase(input)
+        : gh && githubMergeBase(gh, input);
+      const isAnc = (a: string, b: string) =>
+        ctx.isAncestor
+          ? ctx.isAncestor(a, b)
+          : git(ctx.root, ['merge-base', '--is-ancestor', a, b]).code === 0;
+      if (!mb) r.push('PR birleştirme tabanı okunamadı; inceleme aralığı doğrulanamıyor.');
+      else if (base !== mb && !isAnc(base, mb))
+        r.push(
+          `İnceleme aralığı PR değişikliklerinin tamamını kapsamıyor (taban ${base.slice(0, 12)}, birleştirme tabanı ${mb.slice(0, 12)}).`,
+        );
+    } else r.push('İnceleme aralığının tabanı bilinmiyor; review_base ile inceleme başlatın.');
+  }
+
+  // Süren incelemeler (durum veritabanı: henüz sonucu yok).
+  const active = jobs.filter(
+    (j) =>
+      j.role === 'review' &&
+      REVIEW_ACTIVE_STATES.has(j.state) &&
+      (j.taskId === input.task_id || norm(j.reviewScope?.head) === head),
+  );
+  if (active.length)
+    r.push(`Süren inceleme işi var (${active.map((j) => j.id).join(', ')}); sonucu beklenmeli.`);
+
+  // Geçmiş: denetim kaydı; kaydı düşmemiş (ör. çöken) başlamış işler veritabanından eklenir.
+  const outcomes = new Map(ledger.outcomes);
+  for (const j of jobs)
+    if (
+      j.role === 'review' &&
+      j.reviewScope &&
+      !outcomes.has(j.id) &&
+      !REVIEW_ACTIVE_STATES.has(j.state)
+    )
+      outcomes.set(j.id, reviewOutcomeOf({ ...j, instructions: j.instructions ?? '' }));
+  // Yeniden denetlenen işler denetim kaydından (veritabanı sonradan değiştirilebilir; L1).
+  const prior = new Set(own?.prior_job_ids ?? []);
+
+  // F4: aynı HEAD'deki tüm incelemelerin en yüksek seviyesi (her görev).
+  let computed = 0;
+  let worst = job.id;
+  for (const o of outcomes.values())
+    if (norm(o.head) === head && o.rank > computed) [computed, worst] = [o.rank, o.job_id];
+  if (res) {
+    const ownRank = reviewResultRank(res);
+    if (ownRank > computed) [computed, worst] = [ownRank, job.id];
+  }
+  const name = RANK_NAME[computed]!;
+  if (computed >= SEVERITY_RANK.high || computed > SEVERITY_RANK[maxAllowed])
+    r.push(`İnceleme işinde çözülmemiş '${name}' seviyesinde bulgu var (${worst}).`);
+  const declared = input.unresolved_max_severity;
+  if (declared && SEVERITY_RANK[declared] < computed)
+    r.push(`Beyan edilen seviye '${declared}', inceleme işlerinden hesaplanan '${name}'.`);
+
+  // İlişki (#136 H1): aynı görev, ata commit (kesin) ya da bulgunun dosyasını bu PR değiştiriyor.
+  // Başka PR'ların bulguları bu birleştirmeyi engellemez ve onunla kapanmaz; kendi PR'larında açık kalır.
+  const strictAncestor = (a: string) =>
+    FULL_SHA.test(a) &&
+    FULL_SHA.test(head) &&
+    (ctx.isAncestor
+      ? ctx.isAncestor(a, head)
+      : git(ctx.root, ['merge-base', '--is-ancestor', a, head]).code === 0);
+  let prFiles: Set<string> | null | undefined;
+  const filesOfPr = () => {
+    if (prFiles !== undefined) return prFiles;
+    const b = norm(sc?.base);
+    let list: string[] | null = null;
+    if (ctx.prFiles) list = ctx.prFiles(b, head);
+    else if (FULL_SHA.test(b) && FULL_SHA.test(head)) {
+      const d = git(ctx.root, ['diff', '--name-only', `${b}...${head}`, '--']);
+      if (d.code === 0) list = d.stdout.split(/\r?\n/).filter(Boolean);
+    }
+    prFiles = list ? new Set(list.map((f) => f.replace(/\\/g, '/'))) : null;
+    return prFiles;
+  };
+  // Bulgu yolu git'in biçimine: ters bölü, baştaki ./, proje kökü öneki ve :satır soneki atılır.
+  const rootPrefix = ctx.root.replace(/\\/g, '/').replace(/\/?$/, '/').toLowerCase();
+  const pathOf = (f: string) => {
+    let p = f.replace(/\\/g, '/').replace(/:\d+(:\d+)?$/, '');
+    if (p.toLowerCase().startsWith(rootPrefix)) p = p.slice(rootPrefix.length);
+    return p.replace(/^(\.\/)+/, '');
+  };
+  // Kapanabilir ilişki: aynı görev ya da bulgunun HEAD'i birleştirilecek HEAD'in atası (düzeltme bu
+  // geçmişte). Yalnız dosya örtüşmesi engeller ama kapatmaz (#136 M3, 5. tur): yeniden denetim bu
+  // birleştirmenin önünü açar, bulgu kendi PR'ında açık kalır.
+  const closable = (o: ReviewOutcome) =>
+    o.task_id === input.task_id || norm(o.head) === head || strictAncestor(norm(o.head));
+  const related = (o: ReviewOutcome) =>
+    closable(o) || o.findings.some((f) => !!f.file && filesOfPr()?.has(pathOf(f.file)) === true);
+
+  // Açık bulgular: politika sınırının üstündeki (en geç high) bulgular HEAD değişince kaybolmaz.
+  const carry = Math.min(SEVERITY_RANK.high, SEVERITY_RANK[maxAllowed] + 1);
+  const closing: string[] = [];
+  for (const o of outcomes.values()) {
+    if (o.job_id === id || ledger.closed.has(o.job_id)) continue;
+    if (o.rank < carry || norm(o.head) === head || !related(o)) continue;
+    if (prior.has(o.job_id)) {
+      if (closable(o)) closing.push(o.job_id);
+    } else
+      r.push(
+        `Açık '${RANK_NAME[o.rank]}' bulgu (${o.job_id}, görev ${o.task_id}); düzeltmeden sonra bu inceleme onu prior_job_ids ile yeniden denetlemeli.`,
+      );
+  }
+
+  // Sonuçsuz incelemeler: başarılı sayılmaz; kendi gerekçeli yeniden denemesiyle (aynı işçi, aynı
+  // gönderim parmak izi) aşılır. Yeniden deneme yetkiye esas iş olmak zorunda değildir (M1).
+  const isRetryOf = (rt: ReviewOutcome, o: ReviewOutcome) =>
+    rt.state === 'needs_review' &&
+    rt.verified === true &&
+    rt.prior_job_ids.includes(o.job_id) &&
+    rt.worker === o.worker &&
+    rt.dispatch_sha256 === o.dispatch_sha256 &&
+    !!rt.retry_reason?.trim();
+  const retried = (o: ReviewOutcome, seen = new Set<string>()): boolean =>
+    [...outcomes.values()].some((rt) => isRetryOf(rt, o)) ||
+    // Yeniden denemesi de sonuçsuz kaldıysa onun yeniden denemesi yeterlidir (zincir).
+    [...outcomes.values()].some(
+      (rt) =>
+        REVIEW_ABANDONED_STATES.has(rt.state) &&
+        rt.prior_job_ids.includes(o.job_id) &&
+        rt.worker === o.worker &&
+        rt.dispatch_sha256 === o.dispatch_sha256 &&
+        !seen.has(rt.job_id) &&
+        retried(rt, new Set([...seen, o.job_id])),
+    );
+  let abandoned = 0;
+  for (const o of outcomes.values()) {
+    if (o.job_id === id || !REVIEW_ABANDONED_STATES.has(o.state) || o.rank >= 0) continue;
+    if (ledger.closed.has(o.job_id) || !related(o)) continue;
+    if (!o.rate_limited) abandoned++;
+    if (!retried(o))
+      r.push(
+        `Sonuçsuz biten inceleme (${o.job_id}: ${o.state}) başarılı sayılmaz; aynı işçi ve aynı gönderimle yeniden çalıştırın (prior_job_ids: ${o.job_id}, retry_reason).`,
+      );
+    else if (prior.has(o.job_id) && closable(o)) closing.push(o.job_id);
+  }
+  // Sonuçsuz bırakıp yeniden deneme sınırlıdır (M2): her görevde, bu PR'la ilişkili incelemeler
+  // sayılır. Sınır aşılınca yalnız yönetici birleştirme istisnası kapanır (insan incelemesi açık).
+  if (abandoned > MAX_ABANDONED_REVIEWS)
+    r.push(
+      `Bu PR'da ${abandoned} inceleme sonuçsuz kaldı (kullanım limiti hariç; sınır ${MAX_ABANDONED_REVIEWS}); yönetici birleştirme istisnası kullanılamaz, insan incelemesiyle birleştirin.`,
+    );
+  if (!r.length) ctx.onReviewClosure?.(closing);
+  return r;
 }
