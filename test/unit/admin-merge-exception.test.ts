@@ -6,6 +6,7 @@ import {
   authorizeOperation,
   recordMergeAuthorization,
   reviewJobReasons,
+  reviewResultRank,
   recordOperation,
   type AuthorizeContext,
   type OperationInput,
@@ -16,6 +17,8 @@ import { tempDir } from '../helpers.js';
 import { fakeGh } from './gh-fake.js';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const BASE = 'b'.repeat(40);
+const SCOPE = { head: HEAD, base: BASE, clean: true, verified: true };
 
 describe('yönetici birleştirme istisnası', () => {
   let t: ReturnType<typeof tempDir>;
@@ -38,6 +41,7 @@ describe('yönetici birleştirme istisnası', () => {
       worker: 'independent-reviewer',
       state: 'needs_review',
       baseSha: HEAD,
+      reviewScope: { ...SCOPE },
       result: {
         status: 'completed',
         review: { level: 'standard', findings: [{ severity: 'low' }] },
@@ -68,7 +72,8 @@ describe('yönetici birleştirme istisnası', () => {
       } as AuthorizeContext['checkpoint'],
       lastImplementationAt: null,
       github: fakeGh(HEAD),
-      reviewJob: (id) => (id === job.id ? job : null),
+      reviewJobs: () => [job],
+      reviewMergeBase: () => BASE,
     };
   });
   afterEach(() => t.cleanup());
@@ -290,17 +295,23 @@ describe('yönetici birleştirme istisnası', () => {
   });
 });
 
-describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3)', () => {
-  const base = (): ReviewJobView => ({
+describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () => {
+  const base = (over: Partial<ReviewJobView> = {}): ReviewJobView => ({
     id: 'J1',
     taskId: 't1',
     role: 'review',
     worker: 'codex',
     state: 'needs_review',
-    baseSha: HEAD,
+    baseSha: BASE,
+    reviewScope: { ...SCOPE },
     result: { status: 'completed', review: { level: 'standard', findings: [{ severity: 'low' }] } },
+    ...over,
   });
-  const run = (job: ReviewJobView | null, over: Partial<OperationInput> = {}) =>
+  const run = (
+    jobs: ReviewJobView | null | ReviewJobView[],
+    over: Partial<OperationInput> = {},
+    ctxOver: Partial<AuthorizeContext> = {},
+  ) =>
     reviewJobReasons(
       {
         operation: 'merge',
@@ -320,7 +331,10 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3)', () => {
         checkpoint: null,
         lastImplementationAt: null,
         developers: ['cirak'],
-        reviewJob: (id) => (job && id === job.id ? job : null),
+        reviewJobs: () => (jobs === null ? [] : Array.isArray(jobs) ? jobs : [jobs]),
+        reviewMergeBase: () => BASE,
+        isAncestor: () => false,
+        ...ctxOver,
       },
       'medium',
     ).join(' ');
@@ -330,27 +344,60 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3)', () => {
   it('iş kimliği zorunlu; bulunamayan, başka göreve ait ya da inceleme olmayan iş ret', () => {
     expect(run(base(), { review_job_id: undefined })).toMatch(/review_job_id gerekli/);
     expect(run(null)).toMatch(/bulunamadı/);
-    expect(run({ ...base(), taskId: 't2' })).toMatch(/bu göreve ait değil/);
-    expect(run({ ...base(), role: 'implementation' })).toMatch(/inceleme işi değil/);
+    expect(run(base({ taskId: 't2' }))).toMatch(/bulunamadı/);
+    expect(run(base({ role: 'implementation' }))).toMatch(/inceleme işi değil/);
   });
 
   it('tamamlanmamış ya da sonuçsuz iş ret', () => {
-    expect(run({ ...base(), state: 'running' })).toMatch(/tamamlanmamış/);
-    expect(run({ ...base(), result: null })).toMatch(/inceleme sonucu yok/);
+    expect(run(base({ state: 'cancelled' }))).toMatch(/tamamlanmamış/);
+    expect(run(base({ result: null }))).toMatch(/inceleme sonucu yok/);
     const none = base();
     none.result!.review.level = 'none';
     expect(run(none)).toMatch(/inceleme sonucu yok/);
   });
 
   it('geliştirici ya da birleştiren işçi inceleyemez; beyan edilen inceleyici iş işçisi olmalı', () => {
-    expect(run({ ...base(), worker: 'cirak' })).toMatch(/bağımsız olmalı/);
-    expect(run({ ...base(), worker: 'claude-sub' })).toMatch(/bağımsız olmalı/);
+    expect(run(base({ worker: 'cirak' }), { reviewer: 'cirak' })).toMatch(/bağımsız olmalı/);
+    expect(run(base({ worker: 'claude-sub' }), { reviewer: 'claude-sub' })).toMatch(
+      /bağımsız olmalı/,
+    );
     expect(run(base(), { reviewer: 'someone' })).toMatch(/inceleme işinin işçisi/);
   });
 
-  it('inceleme işi birleştirilecek HEAD üzerinde çalışmalı', () => {
-    expect(run({ ...base(), baseSha: 'f'.repeat(40) })).toMatch(/HEAD üzerinde çalışmadı/);
-    expect(run({ ...base(), baseSha: null })).toMatch(/HEAD üzerinde çalışmadı/);
+  // F1/F2: kanıt tam olarak incelenen commit'e bağlıdır; sonradan gelen değişiklik geçersiz kılar.
+  it('kapsam kaydı yoksa ya da başka HEAD incelendiyse ret (dispatch tabanı kanıt değildir)', () => {
+    expect(run(base({ reviewScope: null, baseSha: HEAD }))).toMatch(/ağaç kaydı yok/);
+    expect(run(base({ reviewScope: { ...SCOPE, head: 'f'.repeat(40) } }))).toMatch(
+      /HEAD üzerinde çalışmadı/,
+    );
+    // İnceleme sonrası yeni commit: birleştirilecek HEAD artık incelenen değil.
+    expect(run(base(), { commit_hash: 'c'.repeat(40) })).toMatch(/HEAD üzerinde çalışmadı/);
+  });
+
+  it('commit edilmemiş değişiklikle ya da iş sırasında değişen ağaçla yapılan inceleme ret', () => {
+    const dirty = {
+      ...SCOPE,
+      clean: false,
+      verified: false,
+      invalid_reason: 'başta commit edilmemiş 1 değişiklik',
+    };
+    expect(run(base({ reviewScope: dirty }))).toMatch(
+      /kapsamı doğrulanmadı: başta commit edilmemiş/,
+    );
+    const moved = { ...SCOPE, verified: false, invalid_reason: 'HEAD iş sırasında değişti' };
+    expect(run(base({ reviewScope: moved }))).toMatch(/HEAD iş sırasında değişti/);
+    expect(run(base({ reviewScope: { ...SCOPE, verified: null } }))).toMatch(/bitiş denetimi yok/);
+  });
+
+  it('incelenen aralık PR değişikliklerinin tamamını kapsamalı', () => {
+    expect(run(base({ reviewScope: { ...SCOPE, base: null } }))).toMatch(/tabanı bilinmiyor/);
+    // Taban, birleştirme tabanından sonra: PR'ın bir kısmı incelenmedi.
+    const later = { ...SCOPE, base: 'd'.repeat(40) };
+    expect(run(base({ reviewScope: later }))).toMatch(/tamamını kapsamıyor/);
+    expect(run(base({ reviewScope: later }), {}, { isAncestor: () => true })).toBe('');
+    expect(run(base(), {}, { reviewMergeBase: () => null })).toMatch(
+      /birleştirme tabanı okunamadı/,
+    );
   });
 
   it('seviye bulgulardan hesaplanır; yüksek bulgu ya da düşük beyan ret', () => {
@@ -364,5 +411,48 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3)', () => {
     const info = base();
     info.result!.review.findings = [{ severity: 'info' }];
     expect(run(info, { unresolved_max_severity: 'none' })).toBe('');
+  });
+
+  // F5: kritik hiçbir koşulda göz ardı edilmez.
+  it('critical_count, bilinmeyen seviye ve karşılanmamış ölçüt seviyeyi yükseltir', () => {
+    const cc = base();
+    cc.result!.review.critical_count = 2; // bulgu listesinde kritik yok
+    expect(run(cc)).toMatch(/'critical' seviyesinde/);
+    const odd = base();
+    odd.result!.review.findings = [{ severity: 'blocker' }];
+    expect(run(odd)).toMatch(/'critical' seviyesinde/);
+    const missing = base();
+    missing.result!.requirements_missing = ['Ölçüt 2 karşılanmadı'];
+    expect(run(missing)).toMatch(/hesaplanan 'medium'/);
+    const testsOnly = base();
+    testsOnly.result!.requirements_missing = ['Testler çalıştırılamadı (izin gerektirdi)'];
+    expect(run(testsOnly)).toBe('');
+    expect(
+      reviewResultRank({
+        status: 'completed',
+        review: { level: 'x', critical_count: 1, findings: [] },
+      }),
+    ).toBe(4);
+  });
+
+  // F4: yönetici onaylayan incelemeyi seçerek sonucu değiştiremez.
+  it('aynı HEAD üzerindeki tüm incelemelerin en yüksek seviyesi esastır; süren inceleme beklenir', () => {
+    const other = base({ id: 'J2', worker: 'antigravity' });
+    other.result!.review.findings = [{ severity: 'high' }];
+    expect(run([base(), other])).toMatch(/'high' seviyesinde bulgu var \(J2\)/);
+    // Başarısız/kısmi incelemedeki kritik bulgu da sayılır.
+    const partial = base({ id: 'J3', state: 'failed' });
+    partial.result = {
+      status: 'partial',
+      review: { level: 'standard', findings: [{ severity: 'critical' }] },
+    };
+    expect(run([base(), partial])).toMatch(/'critical' seviyesinde bulgu var \(J3\)/);
+    // Eski bir HEAD'deki inceleme bu HEAD'i etkilemez.
+    const old = base({ id: 'J4', reviewScope: { ...SCOPE, head: 'e'.repeat(40) }, baseSha: BASE });
+    old.result!.review.findings = [{ severity: 'high' }];
+    expect(run([base(), old])).toBe('');
+    expect(run([base(), base({ id: 'J5', state: 'running', result: null })])).toMatch(
+      /süren inceleme işi var \(J5\)/,
+    );
   });
 });

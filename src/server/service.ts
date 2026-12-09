@@ -1,4 +1,5 @@
 import type { MergeFacts } from '../governance/github-verify.js';
+import { REVIEW_BASE_SAFE } from '../governance/review-scope.js';
 import { defaultAdapters, type AdapterRegistry } from '../adapters/registry.js';
 import { isAllowedAgyModel } from '../adapters/google.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
@@ -846,6 +847,13 @@ export class AnaforService {
       if (!reuse) sessionRef = null; // yeni worktree = yeni oturum
     }
 
+    const reviewBase = input.inputs?.reviewBase;
+    if (reviewBase !== undefined && (input.role !== 'review' || !REVIEW_BASE_SAFE.test(reviewBase)))
+      throw new ServiceError(
+        'VALIDATION_FAILED',
+        'review_base yalnız inceleme işinde ve geçerli bir ref (ör. origin/main) olarak verilir.',
+      );
+
     const jobId = newId('J');
     let workdir = root;
     let branch: string | null = null;
@@ -1629,10 +1637,7 @@ export class AnaforService {
           ),
         ],
         onGithubFacts: (f) => (facts = f),
-        reviewJob: (id) => {
-          const j = this.store.getJob(id);
-          return j ? { ...j, result: j.result } : null;
-        },
+        reviewJobs: (taskId) => this.store.listJobs({ taskId }).filter((j) => j.role === 'review'),
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
     // #134 M3: doğrulanan GitHub olguları denetim zincirine; kayıt bu HEAD'e bağlanır.

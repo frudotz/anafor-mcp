@@ -1,3 +1,4 @@
+import type { ReviewScope } from '../governance/review-scope.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { ANAFOR_VERSION } from '../version.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
@@ -43,6 +44,11 @@ export interface JobInputs {
   priorJobIds?: string[];
   /** Düzeltme işlerinde yöneticinin istediği bulgular. */
   findings?: Finding[];
+  /**
+   * İnceleme aralığının taban ref'i (#136), ör. `origin/main`: inceleme `merge-base(ref, HEAD)...HEAD`
+   * aralığını kapsar. Yönetici birleştirmesinde kullanılacak incelemeler için gerekir.
+   */
+  reviewBase?: string;
   reviewContext?: {
     diffSummary: string;
     targetWorker?: string;
@@ -84,6 +90,8 @@ export interface Job {
   usage: TokenUsage | null;
   /** İş başladığında çalışma alanının git HEAD'i. */
   baseSha: string | null;
+  /** İnceleme işinin incelediği ağaç (#136); yalnız inceleme işlerinde. */
+  reviewScope: ReviewScope | null;
   createdAt: string;
   startedAt: string | null;
   endedAt: string | null;
@@ -163,6 +171,7 @@ function toJob(r: Row): Job {
     warnings: parse(r.warnings_json ?? null, []),
     usage: parse(r.usage_json ?? null, null),
     baseSha: str(r.base_sha ?? null),
+    reviewScope: parse(r.review_scope_json ?? null, null),
     createdAt: String(r.created_at),
     startedAt: str(r.started_at ?? null),
     endedAt: str(r.ended_at ?? null),
@@ -483,6 +492,7 @@ export class Store {
       autoCheck: AutoCheck | null;
       warnings: string[];
       autoContinuePending: boolean;
+      reviewScope: ReviewScope | null;
     }>,
   ): void {
     const cols: Record<string, SQLInputValue> = {};
@@ -495,6 +505,8 @@ export class Store {
     if (patch.warnings !== undefined) cols.warnings_json = JSON.stringify(patch.warnings);
     if (patch.autoContinuePending !== undefined)
       cols.auto_continue_pending = patch.autoContinuePending ? 1 : 0;
+    if (patch.reviewScope !== undefined)
+      cols.review_scope_json = patch.reviewScope ? JSON.stringify(patch.reviewScope) : null;
     this.updateRow('jobs', id, cols);
   }
 

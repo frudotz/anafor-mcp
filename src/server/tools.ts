@@ -215,6 +215,12 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
         new_session: z.boolean().optional().describe(f.newSession),
         target_job_id: z.string().optional().describe(f.targetJobId),
         network: z.boolean().optional().describe(f.network),
+        review_base: z
+          .string()
+          .optional()
+          .describe(
+            'Review only: base ref of the reviewed range, e.g. origin/main. The job reviews merge-base(ref, HEAD)...HEAD of a clean workspace; required for a review used by an admin merge (#119).',
+          ),
       },
     },
     (a) =>
@@ -231,6 +237,7 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
             ...(a.files ? { files: a.files } : {}),
             ...(a.refs ? { refs: a.refs } : {}),
             ...(a.network ? { network: true } : {}),
+            ...(a.review_base ? { reviewBase: a.review_base } : {}),
           },
           newSession: a.new_session,
           targetJobId: a.target_job_id,

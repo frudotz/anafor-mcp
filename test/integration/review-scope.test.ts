@@ -1,0 +1,170 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FakeAdapter } from '../../src/adapters/fake.js';
+import type { AdapterRegistry } from '../../src/adapters/registry.js';
+import { git, headSha } from '../../src/git/git.js';
+import { captureReviewScope, confirmReviewScope } from '../../src/governance/review-scope.js';
+import { AnaforService, inProcessLauncher } from '../../src/server/service.js';
+import { Store } from '../../src/store/store.js';
+import { tempDir } from '../helpers.js';
+
+const commit = (dir: string, msg: string) =>
+  git(dir, ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', msg]);
+
+/** main: init; feat: main + bir commit (PR başı). */
+function initRepo(dir: string): { main: string; head: string } {
+  git(dir, ['init', '-q', '-b', 'main']);
+  writeFileSync(join(dir, 'README.md'), '# t\n');
+  writeFileSync(join(dir, '.gitignore'), '.anafor/\n');
+  git(dir, ['add', '-A']);
+  commit(dir, 'init');
+  const main = headSha(dir)!;
+  git(dir, ['checkout', '-q', '-b', 'feat']);
+  writeFileSync(join(dir, 'README.md'), '# t\nchange\n');
+  commit(dir, 'feat');
+  return { main, head: headSha(dir)! };
+}
+
+describe('inceleme kapsamı (#136 F1/F2): incelenen ağaç başta okunur, sonda doğrulanır', () => {
+  let t: ReturnType<typeof tempDir>;
+  let shas: { main: string; head: string };
+  beforeEach(() => {
+    t = tempDir();
+    shas = initRepo(t.dir);
+  });
+  afterEach(() => t.cleanup());
+
+  it('temiz ağaç: HEAD ve review_base birleştirme tabanı kaydedilir, doğrulanır', () => {
+    const s = captureReviewScope(t.dir, 'main', null);
+    expect(s).toMatchObject({ head: shas.head, base: shas.main, base_source: 'main', clean: true });
+    expect(confirmReviewScope(t.dir, s).verified).toBe(true);
+  });
+
+  it('başta commit edilmemiş değişiklik varsa doğrulanmaz (inceleyici başka ağaç okur)', () => {
+    writeFileSync(join(t.dir, 'README.md'), '# temiz görünen sürüm\n');
+    const s = captureReviewScope(t.dir, 'main', null);
+    expect(s.clean).toBe(false);
+    const c = confirmReviewScope(t.dir, s);
+    expect(c.verified).toBe(false);
+    expect(c.invalid_reason).toMatch(/commit edilmemiş/);
+  });
+
+  it('iş sırasında yeni commit ya da değişiklik kapsamı geçersiz kılar', () => {
+    const s = captureReviewScope(t.dir, 'main', null);
+    writeFileSync(join(t.dir, 'README.md'), '# sonradan\n');
+    expect(confirmReviewScope(t.dir, s).invalid_reason).toMatch(/iş sırasında commit edilmemiş/);
+    commit(t.dir, 'sonradan');
+    expect(confirmReviewScope(t.dir, s).invalid_reason).toMatch(/HEAD iş sırasında değişti/);
+  });
+
+  it('.anafor/ altındaki durum dosyaları ağacı kirletmez (yok sayılmasa bile)', () => {
+    writeFileSync(join(t.dir, '.gitignore'), '');
+    commit(t.dir, 'ignore yok');
+    mkdirSync(join(t.dir, '.anafor'), { recursive: true });
+    writeFileSync(join(t.dir, '.anafor', 'state.txt'), 'x');
+    expect(captureReviewScope(t.dir, 'main', null).clean).toBe(true);
+    writeFileSync(join(t.dir, 'other.txt'), 'x');
+    expect(captureReviewScope(t.dir, 'main', null).clean).toBe(false);
+  });
+
+  it('taban bilinmiyorsa ya da ref güvensizse kapsam doğrulanmaz', () => {
+    const none = captureReviewScope(t.dir, undefined, null);
+    expect(none.base).toBeNull();
+    expect(confirmReviewScope(t.dir, none).invalid_reason).toMatch(/tabanı bilinmiyor/);
+    expect(captureReviewScope(t.dir, '--output=x', null).base).toBeNull();
+    expect(captureReviewScope(t.dir, 'main..feat', null).base).toBeNull();
+    expect(captureReviewScope(t.dir, 'yok-boyle-dal', null).base).toBeNull();
+    // Hedefli incelemede hedef işin tabanı kullanılır.
+    expect(captureReviewScope(t.dir, undefined, shas.main)).toMatchObject({
+      base: shas.main,
+      base_source: 'target',
+    });
+  });
+});
+
+describe('inceleme işi kapsamı servis üzerinden (#136)', () => {
+  let t: ReturnType<typeof tempDir>;
+  let store: Store;
+  let svc: AnaforService;
+  let shas: { main: string; head: string };
+  const adapters: AdapterRegistry = new Map([
+    ['fake', new FakeAdapter()],
+    ['codex', new FakeAdapter()],
+  ]);
+
+  beforeEach(() => {
+    t = tempDir();
+    shas = initRepo(t.dir);
+    writeFileSync(
+      join(t.dir, 'anafor.config.json'),
+      JSON.stringify({ review: { require_for: 'none' } }),
+    );
+    git(t.dir, ['add', '-A']);
+    commit(t.dir, 'config');
+    shas.head = headSha(t.dir)!;
+    store = new Store(t.dir);
+    svc = new AnaforService(store, adapters, inProcessLauncher(adapters), 'fake');
+  });
+  afterEach(() => {
+    store.close();
+    t.cleanup();
+  });
+
+  const review = async () => {
+    const task = svc.taskCreate({ title: 'r', objective: 'x' });
+    const d = await svc.jobDispatch({
+      taskId: task.task_id,
+      role: 'review',
+      instructions: '[fake:ok]',
+      inputs: { reviewBase: 'main' },
+    });
+    const w = await svc.jobWait([d.job_id], 30);
+    expect(w.finished[0]?.state).toBe('needs_review');
+    return d.job_id;
+  };
+
+  it('inceleme sırasında çalışma alanına yazılırsa kapsam doğrulanmaz', async () => {
+    // Sahte işçi her işte FAKE_OUTPUT.txt yazar: incelenen ağaç değişti.
+    const job = store.mustGetJob(await review());
+    expect(job.reviewScope).toMatchObject({ head: shas.head, clean: true, verified: false });
+    expect(job.reviewScope?.invalid_reason).toMatch(/iş sırasında commit edilmemiş/);
+  });
+
+  it('review_base ile inceleme: kapsam iş başında kaydedilir, sonda doğrulanır, aralık prompt’ta', async () => {
+    writeFileSync(join(t.dir, '.gitignore'), '.anafor/\nFAKE_OUTPUT.txt\n');
+    commit(t.dir, 'ignore fake');
+    shas.head = headSha(t.dir)!;
+    const jobId = await review();
+    const job = store.mustGetJob(jobId);
+    expect(job.reviewScope).toMatchObject({
+      head: shas.head,
+      base: shas.main,
+      clean: true,
+      verified: true,
+    });
+    const prompt = readFileSync(join(store.paths.jobDir(jobId), 'prompt.md'), 'utf8');
+    expect(prompt).toContain(`${shas.main.slice(0, 12)}...${shas.head.slice(0, 12)}`);
+    expect(prompt).toContain('README.md');
+  });
+
+  it('review_base yalnız inceleme işinde ve güvenli ref olarak kabul edilir', async () => {
+    const task = svc.taskCreate({ title: 'r', objective: 'x' });
+    await expect(
+      svc.jobDispatch({
+        taskId: task.task_id,
+        role: 'implementation',
+        instructions: '[fake:ok]',
+        inputs: { reviewBase: 'main' },
+      }),
+    ).rejects.toThrow(/review_base/);
+    await expect(
+      svc.jobDispatch({
+        taskId: task.task_id,
+        role: 'review',
+        instructions: '[fake:ok]',
+        inputs: { reviewBase: '--upload-pack=x' },
+      }),
+    ).rejects.toThrow(/review_base/);
+  });
+});

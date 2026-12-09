@@ -24,7 +24,13 @@ import {
 import { nowIso } from '../core/ids.js';
 import { memoryContext } from '../core/memory-context.js';
 import { applyDepCache } from '../git/dep-cache.js';
-import { git } from '../git/git.js';
+import { git, isGitRepo } from '../git/git.js';
+import {
+  captureReviewScope,
+  confirmReviewScope,
+  scopeDiffStat,
+  type ReviewScope,
+} from '../governance/review-scope.js';
 import { type McpGrant, trustedGrants } from '../extensions/mcp-trust.js';
 import { compilePrompt } from '../core/prompt.js';
 import { resolveEffort } from '../core/token-profile.js';
@@ -307,6 +313,28 @@ ${r.stderr ?? ''}`,
     store.appendEvent(job.id, 'verify_commands', verifyCommands.join(' | '));
   // Test çerçeveleri snapshot ya da önbellek yazabilir: iş öncesi durum, sonda karşılaştırılır.
   const verifyBefore = verifyCommands.length ? gitStatusLines(job.workdir) : null;
+  // İncelenen ağaç (#136 F1/F2): gönderimde değil iş başlarken okunur, iş bitince yeniden denetlenir.
+  let reviewContext = job.inputs.reviewContext;
+  let reviewScope: ReviewScope | null = null;
+  if (job.role === 'review' && isGitRepo(job.workdir)) {
+    const target = job.inputs.targetJobId ? store.getJob(job.inputs.targetJobId) : null;
+    reviewScope = captureReviewScope(job.workdir, job.inputs.reviewBase, target?.baseSha ?? null);
+    store.patchJob(job.id, { reviewScope });
+    store.appendEvent(
+      job.id,
+      'review_scope',
+      `head=${reviewScope.head ?? '?'} base=${reviewScope.base ?? '?'} clean=${reviewScope.clean}`,
+    );
+    if (job.inputs.reviewBase) {
+      const range = `${reviewScope.base?.slice(0, 12) ?? '?'}...${reviewScope.head?.slice(0, 12) ?? '?'}`;
+      const stat = scopeDiffStat(job.workdir, reviewScope) || '(fark yok)';
+      const prior = reviewContext ? `\n\n${reviewContext.diffSummary}` : '';
+      reviewContext = {
+        ...(reviewContext ?? {}),
+        diffSummary: `İnceleme aralığı ${range} (${job.inputs.reviewBase}); bu aralıktaki tüm değişiklikleri incele (git diff ${range}):\n${stat}${prior}`,
+      };
+    }
+  }
   const prompt = compilePrompt(task, job, {
     ...(verifyCommands.length ? { verifyCommands } : {}),
     ...(networkApplied ? { network: true } : {}),
@@ -315,7 +343,7 @@ ${r.stderr ?? ''}`,
     ...(job.inputs.findings ? { findings: job.inputs.findings } : {}),
     ...(prompted ? { schemaText: readFileSync(WORKER_RESULT_SCHEMA_PATH, 'utf8') } : {}),
     ...(environment ? { environment } : {}),
-    ...(job.inputs.reviewContext ? { reviewContext: job.inputs.reviewContext } : {}),
+    ...(reviewContext ? { reviewContext } : {}),
   });
   writeFileSync(join(artifactsDir, 'prompt.md'), prompt);
 
@@ -626,6 +654,8 @@ ${r.stderr ?? ''}`,
       store.appendEvent(job.id, 'auto_check', 'Test komutu bulunamadı; otomatik kontrol atlandı');
     }
   }
+  if (reviewScope)
+    store.patchJob(job.id, { reviewScope: confirmReviewScope(job.workdir, reviewScope) });
   store.transitionJob(job.id, 'needs_review', {
     result: v.value,
     warnings: resultWarnings,
