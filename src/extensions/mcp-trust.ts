@@ -73,21 +73,14 @@ const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 /** Araç adı TOML anahtarına doğrudan girer: nokta ve tırnak yok. */
 const TOOL = /^[A-Za-z0-9_-]{1,128}$/;
 const ROLES: readonly Role[] = ['implementation', 'review', 'analysis', 'test'];
-/** Satır içi kod ya da modül çalıştıran bayraklar: taranan kaynakla bağı yok. */
-const INLINE_FLAGS = new Set([
-  '-e',
-  '--eval',
-  '-p',
-  '--print',
-  '-c',
-  '-m',
-  '--command',
-  '-r',
-  '--require',
-  '--import',
-  '--loader',
-  '--experimental-loader',
-]);
+/**
+ * Bilinen yorumlayıcı ve kabuklar (#135 incelemesi): yalnız `<yorumlayıcı> <kaynaktaki betik> [betik
+ * argümanları]` biçiminde kabul edilir. Betikten önce hiçbir bayrak olamaz; betikten sonraki
+ * argümanlar betiğe aittir. Bu yapısal izin listesi bayrak tablolarının yerine geçer (`-e`, `-M`,
+ * `-d auto_prepend_file`, `-javaagent:` gibi her yorumlayıcıya özgü yollar tek kuralla kapanır).
+ */
+const INTERPRETER =
+  /^(?:node|nodejs|python|pythonw|py|ruby|perl|php|lua|luajit|julia|rscript|pwsh|powershell|bash|sh|zsh|dash|ksh|fish)(?:[\d.]*)$/;
 /** Çalışma anında paket indiren/çalıştıran araçlar: içerik özete girmez. */
 const RUNNERS = new Set([
   'npx',
@@ -229,6 +222,10 @@ export function treeDigest(dir: string, forbidden: string[] = []): string {
   };
   const walk = (d: string, relBase: string) => {
     const real = realpathSync(d);
+    // Projenin atasını gösteren bağ: proje dosyaları özetlenmez, reddedilir (#133 L4).
+    for (const f of forbidden)
+      if (inside(real, f))
+        throw new Error(`bağ hedefi projeyi kapsıyor: ${relBase || '.'} → ${real}`);
     if (visited.has(real)) {
       h.update(`C ${relBase}\0`); // döngü
       return;
@@ -261,11 +258,24 @@ export function resolveExecutable(
     const p = resolve(base, cmd);
     return isFile(p) ? realpathSync(p) : null;
   }
+  // Windows'ta ortam anahtarları büyük/küçük harf duyarsız (#133 L1); yalnız doğrudan
+  // başlatılabilen uzantılar (.JS/.VBS gibi betik ilişkilendirmeleri değil).
+  const get = (k: string) =>
+    env[k] ??
+    (process.platform === 'win32'
+      ? Object.entries(env).find(([key]) => key.toUpperCase() === k)?.[1]
+      : undefined);
   const exts =
     process.platform === 'win32'
-      ? ['', ...(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((e) => e.toLowerCase())]
+      ? [
+          '',
+          ...(get('PATHEXT') ?? '.COM;.EXE;.BAT;.CMD')
+            .split(';')
+            .map((e) => e.toLowerCase())
+            .filter((e) => ['.com', '.exe', '.bat', '.cmd'].includes(e)),
+        ]
       : [''];
-  for (const dir of (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean))
+  for (const dir of (get('PATH') ?? '').split(delimiter).filter(Boolean))
     for (const ext of exts) {
       const p = join(dir, cmd + ext);
       if (isFile(p)) return realpathSync(p);
@@ -294,7 +304,12 @@ function measure(command: string[], sourceDir: string, root: string, env?: NodeJ
   if (!exe) throw new Error(`çalıştırılabilir dosya bulunamadı: ${command[0]}`);
   if (inside(root, exe)) throw new Error(`çalıştırılabilir dosya proje içinde: ${exe}`);
   const files: Record<string, string> = {};
-  for (const a of command.slice(1)) {
+  // `--flag=yol` biçimindeki değerler de dosya argümanı sayılır (#133 L2).
+  const values = command
+    .slice(1)
+    .map((a) => (a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a))
+    .filter(Boolean);
+  for (const a of values) {
     const p = resolve(sourceDir, a);
     if (!existsSync(p)) continue;
     const real = realpathSync(p);
@@ -312,7 +327,14 @@ function measure(command: string[], sourceDir: string, root: string, env?: NodeJ
   };
 }
 
-/** Komut taranan kaynağa bağlı mı: satır içi kod ve paket çalıştırıcılar reddedilir. */
+/**
+ * Komut yapısal olarak taranan kaynağa bağlı mı (#135 incelemesi, yapısal izin listesi):
+ * - çalıştırılabilir dosya kaynak dizinde (ör. derlenmiş sunucu ya da `server.cmd`); ya da
+ * - bilinen bir yorumlayıcı ve HEMEN ardından kaynak dizindeki betik (`node server.js --port 1`).
+ * Kaynaktaki dosya bir yorumlayıcıysa (ör. paketlenmiş `node`) aynı betik kuralı uygulanır.
+ * Sarmalayıcılar (`env`, `nice`, `timeout`, `cmd /c`…), betikten önceki bayraklar ve listede
+ * olmayan yorumlayıcılar reddedilir; bunlar kaynakta bir başlatıcı betikle kullanılabilir.
+ */
 function commandProblem(
   command: string[],
   sourceDir: string,
@@ -323,20 +345,16 @@ function commandProblem(
     .replace(/\.(exe|cmd|bat|com|ps1)$/, '');
   if (RUNNERS.has(head))
     return `paket çalıştırıcı (${head}) güvenilir kayda uygun değil: çalışma anında indirilen kod özete girmez`;
-  const flag = command.slice(1).find((a) => INLINE_FLAGS.has(a.split('=')[0]!.toLowerCase()));
-  if (flag) return `satır içi kod ya da modül bayrağı (${flag}) güvenilir kayda uygun değil`;
   const exe = resolveExecutable(command[0]!, sourceDir, env);
-  const script = command
-    .slice(1)
-    .filter((a) => !a.startsWith('-'))
-    .map((a) => resolve(sourceDir, a))
-    .find((p) => existsSync(p) && statSync(p).isFile());
-  const tied =
-    (exe && inside(sourceDir, realpathSync(exe))) ||
-    (script && inside(sourceDir, realpathSync(script)));
-  return tied
-    ? null
-    : 'komut taranan kaynağa bağlı değil: çalıştırılabilir dosya ya da betik kaynak dizinde olmalı';
+  const inSource = (p: string) => existsSync(p) && inside(sourceDir, realpathSync(p));
+  if (INTERPRETER.test(head)) {
+    const first = command[1];
+    const script = first && !first.startsWith('-') ? resolve(sourceDir, first) : null;
+    if (script && existsSync(script) && statSync(script).isFile() && inSource(script)) return null;
+    return `komut yapısı uygun değil: ${head} ardından ilk argüman olarak kaynak dizindeki betik gelmeli (betikten önce bayrak olamaz)`;
+  }
+  if (exe && inSource(exe)) return null;
+  return 'komut yapısı uygun değil: çalıştırılabilir dosya kaynak dizinde olmalı ya da bilinen bir yorumlayıcı kaynak dizindeki betiği çalıştırmalı (sarmalayıcılar kabul edilmez)';
 }
 
 export interface TrustInput {

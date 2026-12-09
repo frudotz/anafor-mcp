@@ -49,7 +49,12 @@ const help = () => m().ext.help;
 
 /** `anafor ext …` (çıktı satırları + çıkış kodu). */
 export function runExt(root: string, args: string[]): { lines: string[]; code: number } {
-  const [sub, ...rest] = args;
+  const [sub, ...all] = args;
+  // `--` sonrası sunucu komutudur: bayraklar ve adlar yalnız öncesinden okunur (#133 L6). Ör.
+  // sunucunun kendi `--yes` argümanı onay sayılmaz.
+  const sep = all.indexOf('--');
+  const rest = sep >= 0 ? all.slice(0, sep) : all;
+  const tail = sep >= 0 ? all.slice(sep + 1) : null;
   const flag = (n: string) => {
     const i = rest.indexOf(`--${n}`);
     return i >= 0 ? rest[i + 1] : undefined;
@@ -146,9 +151,8 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
       .filter(Boolean) as Role[];
     const sourceDir = flag('source-dir');
     if (!name || !sourceDir || !tools.length) return { lines: [help()], code: 2 };
-    const dd = rest.indexOf('--');
     // Komut her zaman açıkça verilir: işçinin yazabileceği .mcp.json'dan alınmaz (#133).
-    const command = dd >= 0 ? rest.slice(dd + 1) : [];
+    const command = tail ?? [];
     if (!command?.length) return { lines: [m().ext.trustNoCommand(name)], code: 2 };
     const bin = findSkillspector(loadConfig(root).extensions.skillspector_bin);
     if (!bin) return { lines: [kurulum()], code: 2 };
@@ -214,11 +218,11 @@ export function runExt(root: string, args: string[]): { lines: string[]; code: n
       if (!name) return { lines: [help()], code: 2 };
       out = adoptSkill(root, name, { bin, acceptRisk, scope });
     } else {
-      const dd = rest.indexOf('--');
       const name = rest[0];
       const source = flag('source');
-      if (!name || name.startsWith('--') || !source || dd < 0) return { lines: [help()], code: 2 };
-      out = addMcp(root, name, rest.slice(dd + 1), source, { bin, acceptRisk });
+      if (!name || name.startsWith('--') || !source || !tail?.length)
+        return { lines: [help()], code: 2 };
+      out = addMcp(root, name, tail!, source, { bin, acceptRisk });
     }
     return { lines: formatOutcome(out), code: out.status === 'installed' ? 0 : 1 };
   }
