@@ -40,6 +40,30 @@ export interface ReviewLedger {
   outcomes: Map<string, ReviewOutcome>;
   /** Bir yönetici birleştirme yetkisinde bağımsız incelemeyle yeniden denetlenmiş işler. */
   closed: Set<string>;
+  /** Görev başına Anafor'un kabulde attığı commit'ler (iş commit'i ve görev dalı birleşmesi; #137). */
+  commits: Map<string, Set<string>>;
+}
+
+/** Görev kabulünde Anafor'un attığı commit (#137): PR commit'leri buna bağlanmalı. */
+export interface JobCommit {
+  task_id: string;
+  job_id: string;
+  worker: string;
+  /** İş dalındaki commit (değişiklik yoksa null). */
+  commit: string | null;
+  /** Görev dalına birleştirme commit'i. */
+  integration: string | null;
+}
+
+export function recordJobCommit(auditDir: string, projectId: string, c: JobCommit): void {
+  mkdirSync(auditDirFor(auditDir), { recursive: true });
+  appendChained(ledgerFile(auditDir), {
+    schema_version: 1,
+    kind: 'job-commit',
+    project_id: projectId,
+    timestamp_utc: new Date().toISOString(),
+    ...c,
+  });
 }
 
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -85,7 +109,8 @@ export function readReviewLedger(auditDir: string): ReviewLedger {
   const file = ledgerFile(auditDir);
   const outcomes = new Map<string, ReviewOutcome>();
   const closed = new Set<string>();
-  if (!existsSync(file)) return { intact: true, broken: [], outcomes, closed };
+  const commits = new Map<string, Set<string>>();
+  if (!existsSync(file)) return { intact: true, broken: [], outcomes, closed, commits };
   const report = verifyChain(file);
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     let r: Record<string, unknown>;
@@ -99,11 +124,17 @@ export function readReviewLedger(auditDir: string): ReviewLedger {
     // Bitiş kaydı yoksa başlangıç kaydı geçerlidir: sonuçsuz (`unknown`) sayılır.
     if (r.kind === 'review-started' && typeof r.job_id === 'string' && !outcomes.has(r.job_id))
       outcomes.set(r.job_id, r as unknown as ReviewOutcome);
+    if (r.kind === 'job-commit' && typeof r.task_id === 'string') {
+      const set = commits.get(r.task_id) ?? new Set<string>();
+      for (const c of [r.commit, r.integration])
+        if (typeof c === 'string') set.add(c.toLowerCase());
+      commits.set(r.task_id, set);
+    }
     const review = (r.kind === 'merge-authorization' ? r.review : null) as {
       rechecked?: unknown;
     } | null;
     if (Array.isArray(review?.rechecked))
       for (const id of review.rechecked) if (typeof id === 'string') closed.add(id);
   }
-  return { intact: report.broken.length === 0, broken: report.broken, outcomes, closed };
+  return { intact: report.broken.length === 0, broken: report.broken, outcomes, closed, commits };
 }

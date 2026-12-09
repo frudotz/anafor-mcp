@@ -56,6 +56,11 @@ export interface AdminMergeException {
   base_branches: string[];
   /** Atlanabilecek tek koruma. */
   bypass: 'required_human_review';
+  /**
+   * Yöneticiyi (birleştiren ve devralan ajan) çalıştıran sağlayıcı (#137): inceleyici bundan farklı
+   * olmalı. Yoksa yönetici birleştirme istisnası kullanılamaz (kapalı başarısızlık).
+   */
+  manager_provider?: string;
   /** Bu seviyenin üstünde çözülmemiş bulgu varsa birleştirme reddedilir. */
   max_unresolved_severity: 'none' | 'low' | 'medium';
   decision_ref: string;

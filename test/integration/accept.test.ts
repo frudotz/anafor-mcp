@@ -6,6 +6,7 @@ import type { AdapterRegistry } from '../../src/adapters/registry.js';
 import { git } from '../../src/git/git.js';
 import { AnaforService, inProcessLauncher } from '../../src/server/service.js';
 import { Store } from '../../src/store/store.js';
+import { readReviewLedger } from '../../src/governance/review-ledger.js';
 import { tempDir } from '../helpers.js';
 
 function initRepo(dir: string): void {
@@ -85,6 +86,47 @@ describe('job_diff ve task_accept', () => {
     expect(store.mustGetJob(jobId).state).toBe('merged');
     expect(r.integration?.task_branch).toBe(`anafor/${task.task_id}`);
     expect(svc.taskStatus(task.task_id).state).toBe('accepted');
+  });
+
+  // #137: kabulde atılan commit'ler denetim zincirine yazılır; PR commit'leri bunlara bağlanır.
+  it('kabul, iş commit’ini ve görev dalı birleşmesini denetim kaydına bağlar', async () => {
+    const task = svc.taskCreate({ title: 'bağ', objective: 'x' });
+    const jobId = await run(task.task_id, 'implementation');
+    svc.taskAccept(task.task_id, jobId);
+    const branch = `anafor/${task.task_id}`;
+    const commits = git(t.dir, ['rev-list', `HEAD..${branch}`])
+      .stdout.split(/\r?\n/)
+      .filter(Boolean);
+    expect(commits).toHaveLength(2);
+    const ledger = readReviewLedger(store.paths.auditDir);
+    expect(ledger.intact).toBe(true);
+    expect([...(ledger.commits.get(task.task_id) ?? [])].sort()).toEqual([...commits].sort());
+  });
+
+  it('inceleme yönlendirmesi geliştiricilerden farklı sağlayıcıyı önce seçer (#137)', async () => {
+    const multi: AdapterRegistry = new Map([
+      ['fake', new FakeAdapter()],
+      ['codex', new FakeAdapter()],
+      ['gemini', new FakeAdapter()],
+    ]);
+    const s2 = new AnaforService(store, multi, inProcessLauncher(multi), 'codex', {
+      review: ['codex', 'gemini'],
+    });
+    const task = s2.taskCreate({ title: 'yön', objective: 'x' });
+    const d = await s2.jobDispatch({
+      taskId: task.task_id,
+      role: 'implementation',
+      instructions: '[fake:ok]',
+      worker: 'codex',
+    });
+    await s2.jobWait([d.job_id], 30);
+    const r = await s2.jobDispatch({
+      taskId: task.task_id,
+      role: 'review',
+      instructions: '[fake:ok]',
+    });
+    expect(store.mustGetJob(r.job_id).worker).toBe('gemini');
+    await s2.jobWait([r.job_id], 30);
   });
 
   it('eski uygulama işi kabul edilemez', async () => {

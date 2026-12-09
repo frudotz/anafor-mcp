@@ -15,6 +15,7 @@ import {
 } from '../../src/governance/operations.js';
 import { defaultPolicy, type OperationPolicy } from '../../src/governance/policy.js';
 import type { ReviewLedger, ReviewOutcome } from '../../src/governance/review-ledger.js';
+import type { Provider } from '../../src/governance/independence.js';
 import { tempDir } from '../helpers.js';
 import { fakeGh } from './gh-fake.js';
 
@@ -22,6 +23,7 @@ const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const BASE = 'b'.repeat(40);
 const SCOPE = { head: HEAD, base: BASE, clean: true, verified: true };
 const INSTR = 'PR #1 incelemesi';
+const C1 = 'c'.repeat(40);
 const ACTIVE = new Set(['queued', 'starting', 'running', 'validating']);
 const outcome = (j: ReviewJobView, over: Partial<ReviewOutcome> = {}): ReviewOutcome => ({
   ...reviewOutcomeOf({ ...j, instructions: j.instructions ?? INSTR }),
@@ -32,7 +34,17 @@ const ledgerOf = (outs: ReviewOutcome[], closed: string[] = [], intact = true): 
   broken: intact ? [] : [3],
   outcomes: new Map(outs.map((o) => [o.job_id, o])),
   closed: new Set(closed),
+  commits: new Map([['t1', new Set([C1])]]),
 });
+/** Test sağlayıcıları (#137): gerçek eşlemenin yanında testlerin adlandırdığı işçiler. */
+const PROV: Record<string, Provider> = {
+  codex: 'openai',
+  'independent-reviewer': 'openai',
+  gemini: 'google',
+  antigravity: 'google',
+  cirak: 'anthropic',
+};
+const provider = (j: { worker: string }) => PROV[j.worker] ?? null;
 /** Başlamış ve bitmiş inceleme işlerinin denetim kaydı (çalışma zamanının yazdığı gibi). */
 const ledgerFor = (jobs: ReviewJobView[]) =>
   ledgerOf(
@@ -86,6 +98,7 @@ describe('yönetici birleştirme istisnası', () => {
         bypass: 'required_human_review',
         max_unresolved_severity: 'medium',
         decision_ref: 'ADR-0025',
+        manager_provider: 'anthropic',
       },
     };
     ctx = {
@@ -104,6 +117,8 @@ describe('yönetici birleştirme istisnası', () => {
       jobs: () => [job],
       reviewLedger: () => ledgerFor([job]),
       reviewMergeBase: () => BASE,
+      provider,
+      prCommits: () => [C1],
     };
   });
   afterEach(() => t.cleanup());
@@ -370,10 +385,12 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
       {
         root: '.',
         projectId: 'p1',
-        policy: null,
+        policy: { admin_merge_exception: { manager_provider: 'anthropic' } } as OperationPolicy,
         checkpoint: null,
         lastImplementationAt: null,
         developers: ['cirak'],
+        provider,
+        prCommits: () => [C1],
         jobs: () => list,
         reviewLedger: () => ledgerFor(list),
         reviewMergeBase: () => BASE,
@@ -759,5 +776,76 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
       workdir: '/wt/J1',
     });
     expect(run([base(), parent])).toBe('');
+  });
+
+  // #137: bağımsızlık sağlayıcı, oturum ve commit bağı üzerinden.
+  describe('inceleyici bağımsızlığı (#137)', () => {
+    const dev = (over: Partial<ReviewJobView> = {}): ReviewJobView =>
+      base({
+        id: 'D1',
+        role: 'implementation',
+        worker: 'cirak',
+        reviewScope: null,
+        result: null,
+        state: 'merged',
+        sessionRef: 'S-dev',
+        ...over,
+      });
+    it('farklı adlı ama aynı sağlayıcıdan inceleyici reddedilir', () => {
+      expect(run([base(), dev({ worker: 'codex' })])).toMatch(
+        /\[sağlayıcı\] İnceleyici \(codex\) geliştirici işle \(D1, codex\) aynı sağlayıcıdan \(openai\)/,
+      );
+      const reviewer = base({ worker: 'gemini' });
+      expect(run([reviewer, dev({ worker: 'antigravity' })], { reviewer: 'gemini' })).toMatch(
+        /aynı sağlayıcıdan \(google\)/,
+      );
+    });
+    it('farklı sağlayıcıdan inceleyici kabul edilir', () => {
+      expect(run([base(), dev()])).toBe('');
+    });
+    it('yöneticiyle aynı sağlayıcıdan inceleyici reddedilir', () => {
+      expect(run([base({ worker: 'cirak' })], { reviewer: 'cirak', actor: 'yönetici' })).toMatch(
+        /yöneticiyle aynı sağlayıcıdan \(anthropic\)/,
+      );
+    });
+    it('sağlayıcısı bilinmeyen inceleyici ya da geliştirici reddedilir', () => {
+      expect(run([base({ worker: 'local' })], { reviewer: 'local' })).toMatch(
+        /İnceleyicinin \(local, model varsayılan\) sağlayıcısı bilinmiyor/,
+      );
+      expect(run([base(), dev({ worker: 'opencode' })])).toMatch(
+        /Geliştirici işin \(D1, opencode\) sağlayıcısı bilinmiyor/,
+      );
+    });
+    it('yöneticinin sağlayıcısı politikada yoksa reddedilir', () => {
+      const policy = { admin_merge_exception: {} } as OperationPolicy;
+      expect(run([base()], {}, { policy })).toMatch(/Yöneticinin sağlayıcısı politikada yok/);
+    });
+    it('devralma işi yöneticinin sağlayıcısıdır; devralan inceleyici olamaz', () => {
+      const takeover = dev({ worker: 'director' });
+      expect(run([base({ worker: 'cirak' }), takeover], { reviewer: 'cirak' })).toMatch(
+        /geliştirici işle \(D1, director\) aynı sağlayıcıdan \(anthropic\)/,
+      );
+      expect(run([base(), takeover], { reviewer: 'claude', actor: 'claude' })).toMatch(
+        /\[devralma\]/,
+      );
+      expect(run([base(), takeover])).toBe('');
+    });
+    it('geliştirici oturumunu sürdüren inceleme reddedilir', () => {
+      const d = dev({ worker: 'gemini', sessionRef: 'S-1' });
+      expect(run([base({ sessionRef: 'S-1' }), d])).toMatch(/\[oturum\]/);
+    });
+    it('hiçbir işe bağlanmayan PR commit’i reddedilir', () => {
+      const extra = 'f'.repeat(40);
+      expect(run([base()], {}, { prCommits: () => [C1, extra] })).toMatch(
+        /\[commit\] PR'da bu görevin hiçbir işine bağlanmayan 1 commit var \(ffffffffffff\)/,
+      );
+      expect(run([base()], {}, { prCommits: () => null })).toMatch(/commit'leri okunamadı/);
+      // Başka görevin commit'i bu göreve bağlanmaz.
+      const other = { ...ledgerFor([base()]), commits: new Map([['t2', new Set([C1])]]) };
+      expect(run([base()], {}, { reviewLedger: () => other })).toMatch(/bağlanmayan 1 commit/);
+    });
+    it('önek çakışması (kısa actor adı) kapalı başarısızlık olarak kalır', () => {
+      expect(run([base()], { actor: 'co' })).toMatch(/bağımsız olmalı/);
+    });
   });
 });
