@@ -14,7 +14,7 @@ export interface ReviewScope {
   base: string | null;
   /** Tabanın kaynağı: `review_base` ref'i ya da hedef işin tabanı. */
   base_source: string | null;
-  /** Başta commit edilmemiş değişiklik var mıydı (.anafor/ hariç)? */
+  /** Başta commit edilmemiş değişiklik var mıydı (izlenmeyen .anafor/ dosyaları hariç)? */
   clean: boolean;
   dirty_count: number;
   /** Sonda aynı HEAD ve temiz ağaç doğrulandı mı? Doğrulanmadıysa null. */
@@ -37,10 +37,13 @@ function rev(cwd: string, ref: string): string | null {
 export function dirtyLines(cwd: string): string[] | null {
   const r = git(cwd, ['status', '--porcelain=v1', '-uall']);
   if (r.code !== 0) return null;
-  return r.stdout
-    .split(/\r?\n/)
-    .filter((l) => l.trim())
-    .filter((l) => !/^.. "?\.anafor\//.test(l));
+  return (
+    r.stdout
+      .split(/\r?\n/)
+      .filter((l) => l.trim())
+      // Yalnız izlenmeyen Anafor durum dosyaları; PR'ın izlenen .anafor/ dosyalarındaki değişiklik sayılır.
+      .filter((l) => !/^\?\? "?\.anafor\//.test(l))
+  );
 }
 
 /**

@@ -5,6 +5,7 @@ import { FakeAdapter } from '../../src/adapters/fake.js';
 import type { AdapterRegistry } from '../../src/adapters/registry.js';
 import { git, headSha } from '../../src/git/git.js';
 import { captureReviewScope, confirmReviewScope } from '../../src/governance/review-scope.js';
+import { compilePrompt } from '../../src/core/prompt.js';
 import { AnaforService, inProcessLauncher } from '../../src/server/service.js';
 import { Store } from '../../src/store/store.js';
 import { tempDir } from '../helpers.js';
@@ -65,6 +66,12 @@ describe('inceleme kapsamı (#136 F1/F2): incelenen ağaç başta okunur, sonda 
     writeFileSync(join(t.dir, '.anafor', 'state.txt'), 'x');
     expect(captureReviewScope(t.dir, 'main', null).clean).toBe(true);
     writeFileSync(join(t.dir, 'other.txt'), 'x');
+    expect(captureReviewScope(t.dir, 'main', null).clean).toBe(false);
+    // İzlenen .anafor/ dosyasındaki değişiklik ağacı kirletir (yalnız izlenmeyenler hariç).
+    git(t.dir, ['clean', '-qf', 'other.txt']);
+    git(t.dir, ['add', '-f', '.anafor/state.txt']);
+    commit(t.dir, 'izlenen anafor');
+    writeFileSync(join(t.dir, '.anafor', 'state.txt'), 'y');
     expect(captureReviewScope(t.dir, 'main', null).clean).toBe(false);
   });
 
@@ -166,5 +173,68 @@ describe('inceleme işi kapsamı servis üzerinden (#136)', () => {
         inputs: { reviewBase: '--upload-pack=x' },
       }),
     ).rejects.toThrow(/review_base/);
+  });
+
+  it('worktree’de inceleme: kapsam doğrulanır; önceki inceleme bulguları prompt’ta', async () => {
+    writeFileSync(join(t.dir, '.gitignore'), '.anafor/\nFAKE_OUTPUT.txt\n');
+    commit(t.dir, 'ignore fake');
+    shas.head = headSha(t.dir)!;
+    const task = svc.taskCreate({ title: 'r', objective: 'x' });
+    const first = await svc.jobDispatch({
+      taskId: task.task_id,
+      role: 'review',
+      instructions: '[fake:ok]',
+      workspace: 'worktree',
+      inputs: { reviewBase: 'main' },
+    });
+    await svc.jobWait([first.job_id], 30);
+    const j1 = store.mustGetJob(first.job_id);
+    expect(j1.workspaceMode).toBe('worktree');
+    expect(j1.workdir).not.toBe(t.dir);
+    expect(j1.reviewScope).toMatchObject({ head: shas.head, base: shas.main, verified: true });
+    const second = await svc.jobDispatch({
+      taskId: task.task_id,
+      role: 'review',
+      instructions: '[fake:ok]',
+      workspace: 'worktree',
+      inputs: { reviewBase: 'main', priorJobIds: [first.job_id] },
+    });
+    await svc.jobWait([second.job_id], 30);
+    // Önceki bulgular inceleme prompt'una girer; diğer rollerde girmez.
+    const j2 = store.mustGetJob(second.job_id);
+    const t2 = store.mustGetTask(task.task_id);
+    const prior = [
+      { severity: 'high' as const, title: 'Eski bulgu', file: null, line: null, evidence: 'kanıt' },
+    ];
+    const reviewPrompt = compilePrompt(t2, j2, { priorFindings: prior, lang: 'tr' });
+    expect(reviewPrompt).toContain('## Önceki incelemelerin bulguları');
+    expect(reviewPrompt).toContain('[high] Eski bulgu');
+    const implPrompt = compilePrompt(
+      t2,
+      { ...j2, role: 'implementation' },
+      { priorFindings: prior },
+    );
+    expect(implPrompt).not.toContain('Eski bulgu');
+    expect(store.mustGetJob(second.job_id).inputs.priorJobIds).toEqual([first.job_id]);
+  });
+
+  it('prior_job_ids yalnız inceleme işinde ve var olan inceleme işleriyle', async () => {
+    const task = svc.taskCreate({ title: 'r', objective: 'x' });
+    await expect(
+      svc.jobDispatch({
+        taskId: task.task_id,
+        role: 'review',
+        instructions: '[fake:ok]',
+        inputs: { priorJobIds: ['J-yok'] },
+      }),
+    ).rejects.toThrow(/prior_job_ids/);
+    await expect(
+      svc.jobDispatch({
+        taskId: task.task_id,
+        role: 'implementation',
+        instructions: '[fake:ok]',
+        inputs: { priorJobIds: [] },
+      }),
+    ).rejects.toThrow(/prior_job_ids/);
   });
 });

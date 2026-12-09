@@ -221,6 +221,12 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
           .describe(
             'Review only: base ref of the reviewed range, e.g. origin/main. The job reviews merge-base(ref, HEAD)...HEAD of a clean workspace; required for a review used by an admin merge (#119).',
           ),
+        prior_job_ids: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Review only: earlier review job ids whose findings this review must re-check. High or critical findings of reviews on earlier heads block an admin merge until a review on the merged head re-checks them (#136).',
+          ),
       },
     },
     (a) =>
@@ -238,6 +244,7 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
             ...(a.refs ? { refs: a.refs } : {}),
             ...(a.network ? { network: true } : {}),
             ...(a.review_base ? { reviewBase: a.review_base } : {}),
+            ...(a.prior_job_ids ? { priorJobIds: a.prior_job_ids } : {}),
           },
           newSession: a.new_session,
           targetJobId: a.target_job_id,

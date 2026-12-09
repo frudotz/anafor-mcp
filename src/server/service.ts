@@ -853,6 +853,15 @@ export class AnaforService {
         'VALIDATION_FAILED',
         'review_base yalnız inceleme işinde ve geçerli bir ref (ör. origin/main) olarak verilir.',
       );
+    const priorIds = input.inputs?.priorJobIds;
+    if (
+      priorIds !== undefined &&
+      (input.role !== 'review' || priorIds.some((id) => this.store.getJob(id)?.role !== 'review'))
+    )
+      throw new ServiceError(
+        'VALIDATION_FAILED',
+        'prior_job_ids yalnız inceleme işinde ve mevcut inceleme işlerinin kimlikleriyle verilir.',
+      );
 
     const jobId = newId('J');
     let workdir = root;
@@ -1637,7 +1646,7 @@ export class AnaforService {
           ),
         ],
         onGithubFacts: (f) => (facts = f),
-        reviewJobs: (taskId) => this.store.listJobs({ taskId }).filter((j) => j.role === 'review'),
+        reviewJobs: () => this.store.listJobs().filter((j) => j.role === 'review'),
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
     // #134 M3: doğrulanan GitHub olguları denetim zincirine; kayıt bu HEAD'e bağlanır.

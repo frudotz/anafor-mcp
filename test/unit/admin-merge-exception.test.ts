@@ -19,6 +19,12 @@ import { fakeGh } from './gh-fake.js';
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const BASE = 'b'.repeat(40);
 const SCOPE = { head: HEAD, base: BASE, clean: true, verified: true };
+const WT = (id: string) => ({
+  workspaceMode: 'worktree',
+  workdir: `/wt/${id}`,
+  startedAt: '2026-12-09T10:00:00Z',
+  endedAt: '2026-12-09T10:10:00Z',
+});
 
 describe('yönetici birleştirme istisnası', () => {
   let t: ReturnType<typeof tempDir>;
@@ -41,6 +47,7 @@ describe('yönetici birleştirme istisnası', () => {
       worker: 'independent-reviewer',
       state: 'needs_review',
       baseSha: HEAD,
+      ...WT('J1'),
       reviewScope: { ...SCOPE },
       result: {
         status: 'completed',
@@ -303,6 +310,7 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     worker: 'codex',
     state: 'needs_review',
     baseSha: BASE,
+    ...WT('J1'),
     reviewScope: { ...SCOPE },
     result: { status: 'completed', review: { level: 'standard', findings: [{ severity: 'low' }] } },
     ...over,
@@ -437,22 +445,100 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
 
   // F4: yönetici onaylayan incelemeyi seçerek sonucu değiştiremez.
   it('aynı HEAD üzerindeki tüm incelemelerin en yüksek seviyesi esastır; süren inceleme beklenir', () => {
-    const other = base({ id: 'J2', worker: 'antigravity' });
+    const other = base({ id: 'J2', ...WT('J2'), worker: 'antigravity' });
     other.result!.review.findings = [{ severity: 'high' }];
     expect(run([base(), other])).toMatch(/'high' seviyesinde bulgu var \(J2\)/);
     // Başarısız/kısmi incelemedeki kritik bulgu da sayılır.
-    const partial = base({ id: 'J3', state: 'failed' });
+    const partial = base({ id: 'J3', ...WT('J3'), state: 'failed' });
     partial.result = {
       status: 'partial',
       review: { level: 'standard', findings: [{ severity: 'critical' }] },
     };
     expect(run([base(), partial])).toMatch(/'critical' seviyesinde bulgu var \(J3\)/);
-    // Eski bir HEAD'deki inceleme bu HEAD'i etkilemez.
-    const old = base({ id: 'J4', reviewScope: { ...SCOPE, head: 'e'.repeat(40) }, baseSha: BASE });
+    // Eski bir HEAD'deki yüksek bulgu seviye hesabına girmez ama yeniden denetim ister (M2).
+    const old = base({
+      id: 'J4',
+      ...WT('J4'),
+      reviewScope: { ...SCOPE, head: 'e'.repeat(40) },
+      baseSha: BASE,
+    });
     old.result!.review.findings = [{ severity: 'high' }];
-    expect(run([base(), old])).toBe('');
-    expect(run([base(), base({ id: 'J5', state: 'running', result: null })])).toMatch(
-      /süren inceleme işi var \(J5\)/,
+    expect(run([base(), old])).toMatch(/Önceki HEAD'deki inceleme \(J4\) 'high'/);
+    expect(run([base(), old])).not.toMatch(/seviyesinde bulgu var/);
+    expect(run([base(), base({ id: 'J5', ...WT('J5'), state: 'running', result: null })])).toMatch(
+      /Süren inceleme işi var \(J5\)/,
     );
+  });
+
+  // M1: görev değiştirmek, aynı HEAD'deki incelemeleri gizlemez.
+  it('başka görevdeki aynı HEAD incelemesinin bulgusu ve süren incelemesi sayılır', () => {
+    const other = base({ id: 'J7', taskId: 't-eski', worker: 'antigravity', ...WT('J7') });
+    other.result!.review.findings = [{ severity: 'critical' }];
+    expect(run([base(), other])).toMatch(/'critical' seviyesinde bulgu var \(J7\)/);
+    const running = base({
+      id: 'J8',
+      taskId: 't-eski',
+      state: 'running',
+      result: null,
+      ...WT('J8'),
+    });
+    expect(run([base(), running])).toMatch(/Süren inceleme işi var \(J8\)/);
+  });
+
+  it('aynı HEAD’de sonuçsuz biten (iptal, zaman aşımı) inceleme yalnız açık kullanıcı onayıyla yok sayılır', () => {
+    const t = tempDir();
+    try {
+      writeFileSync(join(t.dir, 'onay.md'), 'kullanıcı onayı\n');
+      const cancelled = base({ id: 'J9', state: 'cancelled', result: null, ...WT('J9') });
+      expect(run([base(), cancelled])).toMatch(/sonuçsuz biten inceleme var \(J9: cancelled\)/);
+      const timedOut = base({ id: 'J9', state: 'timed_out', result: null, ...WT('J9') });
+      expect(run([base(), timedOut])).toMatch(/J9: timed_out/);
+      const approved = { explicit_user_approval: true, approval_evidence: 'onay.md' };
+      expect(run([base(), cancelled], approved, { root: t.dir })).toBe('');
+      expect(run([base(), cancelled], { explicit_user_approval: true }, { root: t.dir })).toMatch(
+        /sonuçsuz biten/,
+      );
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  // M2: önceki HEAD'in yüksek/kritik bulgusu, yeniden denetlenmeden kaybolmaz.
+  it('önceki HEAD’deki yüksek bulgu taşınır; yeni HEAD’de prior_job_ids ile denetlenince kalkar', () => {
+    const OLD = 'e'.repeat(40);
+    const old = base({ id: 'J0', ...WT('J0'), reviewScope: { ...SCOPE, head: OLD } });
+    old.result!.review.findings = [{ severity: 'high' }];
+    expect(run([base(), old])).toMatch(/Önceki HEAD'deki inceleme \(J0\) 'high'/);
+    // Başka görevde ama ata commit: yine taşınır; ata değilse taşınmaz.
+    const foreign = { ...old, taskId: 't-eski' };
+    expect(run([base(), foreign], {}, { isAncestor: (a) => a === OLD })).toMatch(/\(J0\)/);
+    expect(run([base(), foreign])).toBe('');
+    // Bu HEAD'deki doğrulanmış inceleme J0'ı yeniden denetledi.
+    expect(run([base({ inputs: { priorJobIds: ['J0'] } }), old])).toBe('');
+    // Doğrulanmamış kapsamlı yeniden denetim yetmez.
+    const unverified = base({
+      inputs: { priorJobIds: ['J0'] },
+      reviewScope: { ...SCOPE, verified: false },
+    });
+    expect(run([unverified, old])).toMatch(/\(J0\)/);
+  });
+
+  // M3: paylaşılan dizinde dosyalar inceleme sırasında değiştirilip geri alınabilir.
+  it('inceleme işe ayrılmış worktree’de ve çakışmasız çalışmalı', () => {
+    expect(run(base({ workspaceMode: 'readonly', workdir: '/repo' }))).toMatch(
+      /ayrılmış bir worktree/,
+    );
+    const clash = base({ id: 'J6', state: 'needs_review', workdir: '/wt/J1' });
+    clash.startedAt = '2026-12-09T10:05:00Z';
+    clash.endedAt = '2026-12-09T10:20:00Z';
+    expect(run([base(), clash])).toMatch(/aynı sırada başka işlerce kullanıldı \(J6\)/);
+    const later = { ...clash, startedAt: '2026-12-09T11:00:00Z', endedAt: '2026-12-09T11:10:00Z' };
+    expect(run([base(), later])).toBe('');
+  });
+
+  it('miras anahtar adlı seviye (toString) kritik sayılır', () => {
+    const odd = base();
+    odd.result!.review.findings = [{ severity: 'toString' }];
+    expect(run(odd)).toMatch(/'critical' seviyesinde/);
   });
 });

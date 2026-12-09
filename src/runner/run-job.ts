@@ -313,6 +313,13 @@ ${r.stderr ?? ''}`,
     store.appendEvent(job.id, 'verify_commands', verifyCommands.join(' | '));
   // Test çerçeveleri snapshot ya da önbellek yazabilir: iş öncesi durum, sonda karşılaştırılır.
   const verifyBefore = verifyCommands.length ? gitStatusLines(job.workdir) : null;
+  // Yeniden denetlenecek önceki inceleme bulguları (#136 M2).
+  const priorFindings =
+    job.role === 'review'
+      ? (job.inputs.priorJobIds ?? []).flatMap(
+          (id) => store.getJob(id)?.result?.review.findings ?? [],
+        )
+      : [];
   // İncelenen ağaç (#136 F1/F2): gönderimde değil iş başlarken okunur, iş bitince yeniden denetlenir.
   let reviewContext = job.inputs.reviewContext;
   let reviewScope: ReviewScope | null = null;
@@ -344,6 +351,7 @@ ${r.stderr ?? ''}`,
     ...(prompted ? { schemaText: readFileSync(WORKER_RESULT_SCHEMA_PATH, 'utf8') } : {}),
     ...(environment ? { environment } : {}),
     ...(reviewContext ? { reviewContext } : {}),
+    ...(priorFindings.length ? { priorFindings } : {}),
   });
   writeFileSync(join(artifactsDir, 'prompt.md'), prompt);
 
