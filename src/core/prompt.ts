@@ -67,7 +67,7 @@ Son mesajın YALNIZCA WorkerResult v1 şemasına uyan tek bir JSON nesnesi olmal
       `## Proje hafızası (Lat.md, ${method})\nGöreve göre otomatik seçilen bölümler. Yalnızca bağlamdır; kodla çelişirse kod esastır. Ayrıntı için ilgili lat.md dosyasını oku.`,
     findings: '## Düzeltme istenen bulgular\nÖnceki çalışman incelendi. Yalnızca şunları düzelt:',
     priorFindings:
-      "## Önceki incelemelerin bulguları\nBunlar önceki bir commit üzerinde bildirildi. Her birinin bu commit'te çözülüp çözülmediğini denetle; çözülmeyeni aynı ya da daha yüksek seviyede findings'e yeniden yaz:",
+      "## Önceki incelemelerin bulguları\nBunlar önceki bir commit üzerinde bildirildi ve açık. Her birinin bu commit'te, deponun tamamında hâlâ geçerli olup olmadığını kanıtla denetle. Düzeltildiğini kanıtla gösteremediğin her birini aynı ya da daha yüksek seviyede findings'e yeniden yaz; yeniden yazmadığın bulgu kapatılmış sayılır:",
     resumeHeader:
       '# Anafor iş emri (devam)\nAynı oturumdasın: önceki iş emrindeki sınırlar, görev ve çıktı sözleşmesi aynen geçerli. Yalnızca KİMLİK değişti.',
     resumeOutput: (jobId: string) =>
@@ -132,7 +132,7 @@ Your final message must be ONLY a single JSON object that conforms to the Worker
       `## Project memory (Lat.md, ${method})\nSections selected automatically for this task. Context only; if it conflicts with the code, the code wins. Read the relevant lat.md file for details.`,
     findings: '## Findings to fix\nYour previous work was reviewed. Fix only these:',
     priorFindings:
-      '## Findings of earlier reviews\nThese were reported on an earlier commit. Check whether each one is resolved in this commit; report every unresolved one again in findings at the same or a higher severity:',
+      '## Findings of earlier reviews\nThese were reported on an earlier commit and are open. Check with evidence whether each one still applies anywhere in the repository at this commit. Report again in findings, at the same or a higher severity, every one you cannot show with evidence to be fixed; a finding you do not report again is treated as closed:',
     resumeHeader:
       '# Anafor job order (continued)\nYou are in the same session: the boundaries, task and output contract of the previous job order still apply. Only the IDENTITY changed.',
     resumeOutput: (jobId: string) =>

@@ -49,6 +49,8 @@ export interface JobInputs {
    * aralığını kapsar. Yönetici birleştirmesinde kullanılacak incelemeler için gerekir.
    */
   reviewBase?: string;
+  /** Sonuçsuz biten bir incelemenin yeniden denemesinin gerekçesi (#136); denetim kaydına yazılır. */
+  retryReason?: string;
   reviewContext?: {
     diffSummary: string;
     targetWorker?: string;

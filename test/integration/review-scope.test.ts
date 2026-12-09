@@ -6,6 +6,8 @@ import type { AdapterRegistry } from '../../src/adapters/registry.js';
 import { git, headSha } from '../../src/git/git.js';
 import { captureReviewScope, confirmReviewScope } from '../../src/governance/review-scope.js';
 import { compilePrompt } from '../../src/core/prompt.js';
+import { recordMergeAuthorization } from '../../src/governance/operations.js';
+import { readReviewLedger, sha256 } from '../../src/governance/review-ledger.js';
 import { AnaforService, inProcessLauncher } from '../../src/server/service.js';
 import { Store } from '../../src/store/store.js';
 import { tempDir } from '../helpers.js';
@@ -236,5 +238,70 @@ describe('inceleme işi kapsamı servis üzerinden (#136)', () => {
         inputs: { priorJobIds: [] },
       }),
     ).rejects.toThrow(/prior_job_ids/);
+  });
+
+  // İnceleme geçmişi zincirli denetim kaydına yazılır (#136).
+  it('biten ve iptal edilen inceleme denetim kaydına yazılır; zincir sağlam', async () => {
+    const task = svc.taskCreate({ title: 'r', objective: 'x' });
+    const done = await svc.jobDispatch({
+      taskId: task.task_id,
+      role: 'review',
+      instructions: '[fake:ok]',
+      workspace: 'worktree',
+      inputs: { reviewBase: 'main' },
+    });
+    await svc.jobWait([done.job_id], 30);
+    const slow = await svc.jobDispatch({
+      taskId: task.task_id,
+      role: 'review',
+      instructions: '[fake:slow]',
+      workspace: 'worktree',
+      newSession: true,
+      inputs: { reviewBase: 'main' },
+    });
+    for (let i = 0; i < 100 && store.mustGetJob(slow.job_id).state !== 'running'; i++)
+      await new Promise((r) => setTimeout(r, 50));
+    svc.jobCancel(slow.job_id, 'deneme');
+    await svc.jobWait([slow.job_id], 30);
+    for (
+      let i = 0;
+      i < 100 && !readReviewLedger(store.paths.auditDir).outcomes.has(slow.job_id);
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 50));
+    const ledger = readReviewLedger(store.paths.auditDir);
+    expect(ledger.intact).toBe(true);
+    expect(ledger.outcomes.get(done.job_id)).toMatchObject({
+      state: 'needs_review',
+      head: shas.head,
+      worker: 'fake',
+      instructions_sha256: sha256('[fake:ok]'),
+    });
+    expect(ledger.outcomes.get(slow.job_id)).toMatchObject({ state: 'cancelled', rank: -1 });
+  });
+
+  it('retry_reason yalnız prior_job_ids verilen inceleme işinde', async () => {
+    const task = svc.taskCreate({ title: 'r', objective: 'x' });
+    await expect(
+      svc.jobDispatch({
+        taskId: task.task_id,
+        role: 'review',
+        instructions: '[fake:ok]',
+        inputs: { retryReason: 'limit' },
+      }),
+    ).rejects.toThrow(/retry_reason/);
+  });
+
+  it('yetki kaydındaki yeniden denetlenen işler kapanmış sayılır', () => {
+    recordMergeAuthorization(
+      store.paths.auditDir,
+      { task_id: 't1' },
+      { pr: 1, state: 'OPEN', base: 'main', head: shas.head, required: [], checks: {} },
+      { projectId: store.paths.projectId },
+      { job_id: 'J1', rechecked: ['J0'] },
+    );
+    const ledger = readReviewLedger(store.paths.auditDir);
+    expect(ledger.closed.has('J0')).toBe(true);
+    expect(ledger.intact).toBe(true);
   });
 });

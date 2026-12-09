@@ -6,6 +6,7 @@ import {
   authorizeOperation,
   recordMergeAuthorization,
   reviewJobReasons,
+  reviewOutcomeOf,
   reviewResultRank,
   recordOperation,
   type AuthorizeContext,
@@ -13,12 +14,32 @@ import {
   type ReviewJobView,
 } from '../../src/governance/operations.js';
 import { defaultPolicy, type OperationPolicy } from '../../src/governance/policy.js';
+import type { ReviewLedger, ReviewOutcome } from '../../src/governance/review-ledger.js';
 import { tempDir } from '../helpers.js';
 import { fakeGh } from './gh-fake.js';
 
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 const BASE = 'b'.repeat(40);
 const SCOPE = { head: HEAD, base: BASE, clean: true, verified: true };
+const INSTR = 'PR #1 incelemesi';
+const ACTIVE = new Set(['queued', 'starting', 'running', 'validating']);
+const outcome = (j: ReviewJobView, over: Partial<ReviewOutcome> = {}): ReviewOutcome => ({
+  ...reviewOutcomeOf({ ...j, instructions: j.instructions ?? INSTR }),
+  ...over,
+});
+const ledgerOf = (outs: ReviewOutcome[], closed: string[] = [], intact = true): ReviewLedger => ({
+  intact,
+  broken: intact ? [] : [3],
+  outcomes: new Map(outs.map((o) => [o.job_id, o])),
+  closed: new Set(closed),
+});
+/** Başlamış ve bitmiş inceleme işlerinin denetim kaydı (çalışma zamanının yazdığı gibi). */
+const ledgerFor = (jobs: ReviewJobView[]) =>
+  ledgerOf(
+    jobs
+      .filter((j) => j.role === 'review' && j.reviewScope && !ACTIVE.has(j.state))
+      .map((j) => outcome(j)),
+  );
 const WT = (id: string) => ({
   workspaceMode: 'worktree',
   workdir: `/wt/${id}`,
@@ -47,6 +68,7 @@ describe('yönetici birleştirme istisnası', () => {
       worker: 'independent-reviewer',
       state: 'needs_review',
       baseSha: HEAD,
+      instructions: INSTR,
       ...WT('J1'),
       reviewScope: { ...SCOPE },
       result: {
@@ -79,7 +101,8 @@ describe('yönetici birleştirme istisnası', () => {
       } as AuthorizeContext['checkpoint'],
       lastImplementationAt: null,
       github: fakeGh(HEAD),
-      reviewJobs: () => [job],
+      jobs: () => [job],
+      reviewLedger: () => ledgerFor([job]),
       reviewMergeBase: () => BASE,
     };
   });
@@ -310,17 +333,28 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     worker: 'codex',
     state: 'needs_review',
     baseSha: BASE,
-    ...WT('J1'),
+    instructions: INSTR,
+    ...WT(over.id ?? 'J1'),
     reviewScope: { ...SCOPE },
+    inputs: {},
     result: { status: 'completed', review: { level: 'standard', findings: [{ severity: 'low' }] } },
     ...over,
   });
+  const high = (id: string, over: Partial<ReviewJobView> = {}, sev = 'high') =>
+    base({
+      id,
+      worker: 'antigravity',
+      ...over,
+      result: { status: 'completed', review: { level: 'standard', findings: [{ severity: sev }] } },
+    });
+  const OLD = 'e'.repeat(40);
   const run = (
     jobs: ReviewJobView | null | ReviewJobView[],
     over: Partial<OperationInput> = {},
     ctxOver: Partial<AuthorizeContext> = {},
-  ) =>
-    reviewJobReasons(
+  ) => {
+    const list = jobs === null ? [] : Array.isArray(jobs) ? jobs : [jobs];
+    return reviewJobReasons(
       {
         operation: 'merge',
         reason: 'x',
@@ -339,13 +373,15 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
         checkpoint: null,
         lastImplementationAt: null,
         developers: ['cirak'],
-        reviewJobs: () => (jobs === null ? [] : Array.isArray(jobs) ? jobs : [jobs]),
+        jobs: () => list,
+        reviewLedger: () => ledgerFor(list),
         reviewMergeBase: () => BASE,
         isAncestor: () => false,
         ...ctxOver,
       },
       'medium',
     ).join(' ');
+  };
 
   it('uygun iş: ret yok', () => expect(run(base())).toBe(''));
 
@@ -378,7 +414,6 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     expect(run(base({ reviewScope: { ...SCOPE, head: 'f'.repeat(40) } }))).toMatch(
       /HEAD üzerinde çalışmadı/,
     );
-    // İnceleme sonrası yeni commit: birleştirilecek HEAD artık incelenen değil.
     expect(run(base(), { commit_hash: 'c'.repeat(40) })).toMatch(/HEAD üzerinde çalışmadı/);
   });
 
@@ -399,7 +434,6 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
 
   it('incelenen aralık PR değişikliklerinin tamamını kapsamalı', () => {
     expect(run(base({ reviewScope: { ...SCOPE, base: null } }))).toMatch(/tabanı bilinmiyor/);
-    // Taban, birleştirme tabanından sonra: PR'ın bir kısmı incelenmedi.
     const later = { ...SCOPE, base: 'd'.repeat(40) };
     expect(run(base({ reviewScope: later }))).toMatch(/tamamını kapsamıyor/);
     expect(run(base({ reviewScope: later }), {}, { isAncestor: () => true })).toBe('');
@@ -409,9 +443,9 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
   });
 
   it('seviye bulgulardan hesaplanır; yüksek bulgu ya da düşük beyan ret', () => {
-    const high = base();
-    high.result!.review.findings = [{ severity: 'info' }, { severity: 'high' }];
-    expect(run(high, { unresolved_max_severity: 'high' })).toMatch(/'high' seviyesinde/);
+    expect(run(high('J1', { worker: 'codex' }), { unresolved_max_severity: 'high' })).toMatch(
+      /'high' seviyesinde/,
+    );
     const med = base();
     med.result!.review.findings = [{ severity: 'medium' }];
     expect(run(med, { unresolved_max_severity: 'low' })).toMatch(/hesaplanan 'medium'/);
@@ -422,13 +456,15 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
   });
 
   // F5: kritik hiçbir koşulda göz ardı edilmez.
-  it('critical_count, bilinmeyen seviye ve karşılanmamış ölçüt seviyeyi yükseltir', () => {
+  it('critical_count, bilinmeyen ya da miras anahtar seviye ve karşılanmamış ölçüt seviyeyi yükseltir', () => {
     const cc = base();
-    cc.result!.review.critical_count = 2; // bulgu listesinde kritik yok
+    cc.result!.review.critical_count = 2;
     expect(run(cc)).toMatch(/'critical' seviyesinde/);
-    const odd = base();
-    odd.result!.review.findings = [{ severity: 'blocker' }];
-    expect(run(odd)).toMatch(/'critical' seviyesinde/);
+    for (const sev of ['blocker', 'toString']) {
+      const odd = base();
+      odd.result!.review.findings = [{ severity: sev }];
+      expect(run(odd)).toMatch(/'critical' seviyesinde/);
+    }
     const missing = base();
     missing.result!.requirements_missing = ['Ölçüt 2 karşılanmadı'];
     expect(run(missing)).toMatch(/hesaplanan 'medium'/);
@@ -443,102 +479,146 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     ).toBe(4);
   });
 
-  // F4: yönetici onaylayan incelemeyi seçerek sonucu değiştiremez.
-  it('aynı HEAD üzerindeki tüm incelemelerin en yüksek seviyesi esastır; süren inceleme beklenir', () => {
-    const other = base({ id: 'J2', ...WT('J2'), worker: 'antigravity' });
-    other.result!.review.findings = [{ severity: 'high' }];
-    expect(run([base(), other])).toMatch(/'high' seviyesinde bulgu var \(J2\)/);
-    // Başarısız/kısmi incelemedeki kritik bulgu da sayılır.
-    const partial = base({ id: 'J3', ...WT('J3'), state: 'failed' });
-    partial.result = {
-      status: 'partial',
-      review: { level: 'standard', findings: [{ severity: 'critical' }] },
-    };
-    expect(run([base(), partial])).toMatch(/'critical' seviyesinde bulgu var \(J3\)/);
-    // Eski bir HEAD'deki yüksek bulgu seviye hesabına girmez ama yeniden denetim ister (M2).
-    const old = base({
-      id: 'J4',
-      ...WT('J4'),
-      reviewScope: { ...SCOPE, head: 'e'.repeat(40) },
-      baseSha: BASE,
-    });
-    old.result!.review.findings = [{ severity: 'high' }];
-    expect(run([base(), old])).toMatch(/Önceki HEAD'deki inceleme \(J4\) 'high'/);
-    expect(run([base(), old])).not.toMatch(/seviyesinde bulgu var/);
-    expect(run([base(), base({ id: 'J5', ...WT('J5'), state: 'running', result: null })])).toMatch(
-      /Süren inceleme işi var \(J5\)/,
+  // F4: onaylayanı seçmek ya da görev değiştirmek sonucu değiştirmez.
+  it('aynı HEAD’deki tüm incelemelerin (her görev, başarısız/kısmi dahil) en yüksek seviyesi esastır', () => {
+    expect(run([base(), high('J2', { taskId: 't-başka' }, 'critical')])).toMatch(
+      /'critical' seviyesinde bulgu var \(J2\)/,
+    );
+    const partial = high('J3', { state: 'failed' }, 'critical');
+    partial.result!.status = 'partial';
+    expect(run([base(), partial])).toMatch(/\(J3\)/);
+  });
+
+  it('süren inceleme (aynı görev ya da aynı HEAD) beklenir', () => {
+    const running = base({ id: 'J5', taskId: 't-başka', state: 'running', result: null });
+    expect(run([base(), running])).toMatch(/Süren inceleme işi var \(J5\)/);
+  });
+
+  // Geçmiş denetim kaydından okunur: veritabanını değiştirmek ya da silmek geçmişi değiştirmez.
+  it('denetim kaydı esastır: kayıt yok, uyuşmazlık ya da bozuk zincir ret', () => {
+    expect(run(base(), {}, { reviewLedger: () => ledgerOf([]) })).toMatch(/denetim kaydında yok/);
+    expect(run(base(), {}, { reviewLedger: () => null })).toMatch(/okunamadı/);
+    expect(run(base(), {}, { reviewLedger: () => ledgerOf([outcome(base())], [], false) })).toMatch(
+      /zinciri bozuk/,
+    );
+    // Veritabanındaki sonuç sonradan yumuşatıldı: kayıtta kritik, veritabanında düşük.
+    const softened = ledgerOf([outcome(base(), { rank: 4 })]);
+    expect(run(base(), {}, { reviewLedger: () => softened })).toMatch(/uyuşmuyor/);
+    const otherInstr = ledgerOf([outcome(base(), { instructions_sha256: 'x' })]);
+    expect(run(base(), {}, { reviewLedger: () => otherInstr })).toMatch(/uyuşmuyor/);
+    // Veritabanından silinen kritik inceleme kayıtta durur.
+    const gone = outcome(high('J0', { reviewScope: { ...SCOPE, head: OLD } }, 'critical'));
+    expect(run(base(), {}, { reviewLedger: () => ledgerOf([outcome(base()), gone]) })).toMatch(
+      /Açık 'critical' bulgu \(J0/,
     );
   });
 
-  // M1: görev değiştirmek, aynı HEAD'deki incelemeleri gizlemez.
-  it('başka görevdeki aynı HEAD incelemesinin bulgusu ve süren incelemesi sayılır', () => {
-    const other = base({ id: 'J7', taskId: 't-eski', worker: 'antigravity', ...WT('J7') });
-    other.result!.review.findings = [{ severity: 'critical' }];
-    expect(run([base(), other])).toMatch(/'critical' seviyesinde bulgu var \(J7\)/);
-    const running = base({
-      id: 'J8',
-      taskId: 't-eski',
-      state: 'running',
-      result: null,
-      ...WT('J8'),
-    });
-    expect(run([base(), running])).toMatch(/Süren inceleme işi var \(J8\)/);
+  // Açık yüksek/kritik bulgular: iptal, zaman aşımı, yeni görev ya da yeni PR ile kaybolmaz.
+  it('açık yüksek bulgu her görevde ve her HEAD’de taşınır; yalnız düzeltme sonrası yeniden denetimle kapanır', () => {
+    const old = high('J0', { reviewScope: { ...SCOPE, head: OLD } });
+    expect(run([base(), old])).toMatch(/Açık 'high' bulgu \(J0, görev t1\)/);
+    // Yeni görev, ilgisiz HEAD (yeni PR): yine açık.
+    const foreign = high('J0', { taskId: 't-yeni-pr', reviewScope: { ...SCOPE, head: OLD } });
+    expect(run([base(), foreign])).toMatch(/Açık 'high' bulgu \(J0, görev t-yeni-pr\)/);
+    // Bu inceleme düzeltme sonrası HEAD'de yeniden denetledi: kapanır.
+    expect(run([base({ inputs: { priorJobIds: ['J0'] } }), foreign])).toBe('');
+    // Önceki bir yetkide kapatılmış: açık değil.
+    expect(
+      run(
+        [base(), old],
+        {},
+        { reviewLedger: () => ledgerOf([outcome(base()), outcome(old)], ['J0']) },
+      ),
+    ).toBe('');
   });
 
-  it('aynı HEAD’de sonuçsuz biten (iptal, zaman aşımı) inceleme yalnız açık kullanıcı onayıyla yok sayılır', () => {
+  it('başka bir incelemenin ya da aynı HEAD’deki yeniden denetimin bulguyu kapatması yetmez', () => {
+    const old = high('J0', { reviewScope: { ...SCOPE, head: OLD } });
+    // Aynı HEAD'deki başka bir inceleme J0'ı listeledi ama yetkiye esas inceleme değil.
+    const lenient = base({ id: 'J9', worker: 'cirak', inputs: { priorJobIds: ['J0'] } });
+    expect(run([base(), old, lenient])).toMatch(/Açık 'high' bulgu \(J0/);
+    // Düzeltme yok (aynı HEAD): yeniden denetim yüksek bulguyu kapatamaz.
+    const sameHead = high('J2');
+    expect(run([base({ inputs: { priorJobIds: ['J2'] } }), sameHead])).toMatch(
+      /'high' seviyesinde bulgu var \(J2\)/,
+    );
+  });
+
+  // Sonuçsuz incelemeler: başarılı sayılmaz, kalıcı engel de değildir; güvenli yeniden deneme.
+  it('sonuçsuz biten inceleme yalnız aynı işçi ve talimatla, gerekçeli yeniden denemeyle aşılır', () => {
+    for (const state of ['cancelled', 'timed_out', 'invalid_output', 'failed']) {
+      const lost = base({ id: 'J4', state, result: null });
+      expect(run([base(), lost])).toMatch(new RegExp(`J4: ${state}`));
+    }
+    const lost = base({ id: 'J4', state: 'timed_out', result: null });
+    const retry = (over: Partial<ReviewJobView> = {}) =>
+      base({ inputs: { priorJobIds: ['J4'], retryReason: 'kullanım limiti yenilendi' }, ...over });
+    expect(run([retry(), lost])).toBe('');
+    // Daha elverişli inceleyici ya da daraltılmış talimat: ret.
+    expect(run([retry({ worker: 'antigravity' }), lost], { reviewer: 'antigravity' })).toMatch(
+      /aynı işçi ve aynı talimatı/,
+    );
+    expect(run([retry({ instructions: 'yalnız README.md' }), lost])).toMatch(
+      /aynı işçi ve aynı talimatı/,
+    );
+    expect(run([base({ inputs: { priorJobIds: ['J4'] } }), lost])).toMatch(/retry_reason/);
+  });
+
+  it('ilgisiz sonuçsuz inceleme engellemez; ata ilişkisi belirlenemezse ilgili sayılır', () => {
+    const elsewhere = base({
+      id: 'J4',
+      taskId: 't-başka',
+      state: 'cancelled',
+      result: null,
+      reviewScope: { ...SCOPE, head: OLD },
+    });
+    expect(run([base(), elsewhere])).toBe('');
+    expect(run([base(), elsewhere], {}, { isAncestor: () => true })).toMatch(/J4: cancelled/);
+    // Varsayılan git denetimi: commit yerelde yoksa kapalı başarısızlık (ilgili).
+    expect(run([base(), elsewhere], {}, { isAncestor: undefined })).toMatch(/J4: cancelled/);
+  });
+
+  it('denetim kaydına düşmemiş (çöken) sonuçsuz inceleme de sayılır', () => {
+    const lost = base({ id: 'J4', state: 'failed', result: null });
+    const onlyOwn = ledgerOf([outcome(base())]);
+    expect(run([base(), lost], {}, { reviewLedger: () => onlyOwn })).toMatch(/J4: failed/);
+  });
+
+  // Kullanıcı onayı istisnası yok: yönetici kendi kendini onaylayamaz.
+  it('explicit_user_approval sonuçsuz incelemeyi ya da açık bulguyu aşmaz', () => {
     const t = tempDir();
     try {
-      writeFileSync(join(t.dir, 'onay.md'), 'kullanıcı onayı\n');
-      const cancelled = base({ id: 'J9', state: 'cancelled', result: null, ...WT('J9') });
-      expect(run([base(), cancelled])).toMatch(/sonuçsuz biten inceleme var \(J9: cancelled\)/);
-      const timedOut = base({ id: 'J9', state: 'timed_out', result: null, ...WT('J9') });
-      expect(run([base(), timedOut])).toMatch(/J9: timed_out/);
+      writeFileSync(join(t.dir, 'onay.md'), 'onay\n');
       const approved = { explicit_user_approval: true, approval_evidence: 'onay.md' };
-      expect(run([base(), cancelled], approved, { root: t.dir })).toBe('');
-      expect(run([base(), cancelled], { explicit_user_approval: true }, { root: t.dir })).toMatch(
-        /sonuçsuz biten/,
-      );
+      const lost = base({ id: 'J4', state: 'cancelled', result: null });
+      expect(run([base(), lost], approved, { root: t.dir })).toMatch(/J4: cancelled/);
+      const old = high('J0', { reviewScope: { ...SCOPE, head: OLD } }, 'critical');
+      expect(run([base(), old], approved, { root: t.dir })).toMatch(/Açık 'critical' bulgu/);
     } finally {
       t.cleanup();
     }
   });
 
-  // M2: önceki HEAD'in yüksek/kritik bulgusu, yeniden denetlenmeden kaybolmaz.
-  it('önceki HEAD’deki yüksek bulgu taşınır; yeni HEAD’de prior_job_ids ile denetlenince kalkar', () => {
-    const OLD = 'e'.repeat(40);
-    const old = base({ id: 'J0', ...WT('J0'), reviewScope: { ...SCOPE, head: OLD } });
-    old.result!.review.findings = [{ severity: 'high' }];
-    expect(run([base(), old])).toMatch(/Önceki HEAD'deki inceleme \(J0\) 'high'/);
-    // Başka görevde ama ata commit: yine taşınır; ata değilse taşınmaz.
-    const foreign = { ...old, taskId: 't-eski' };
-    expect(run([base(), foreign], {}, { isAncestor: (a) => a === OLD })).toMatch(/\(J0\)/);
-    expect(run([base(), foreign])).toBe('');
-    // Bu HEAD'deki doğrulanmış inceleme J0'ı yeniden denetledi.
-    expect(run([base({ inputs: { priorJobIds: ['J0'] } }), old])).toBe('');
-    // Doğrulanmamış kapsamlı yeniden denetim yetmez.
-    const unverified = base({
-      inputs: { priorJobIds: ['J0'] },
-      reviewScope: { ...SCOPE, verified: false },
-    });
-    expect(run([unverified, old])).toMatch(/\(J0\)/);
-  });
-
   // M3: paylaşılan dizinde dosyalar inceleme sırasında değiştirilip geri alınabilir.
-  it('inceleme işe ayrılmış worktree’de ve çakışmasız çalışmalı', () => {
+  it('inceleme yalnız kendisine ayrılmış worktree’de çalışmalı', () => {
     expect(run(base({ workspaceMode: 'readonly', workdir: '/repo' }))).toMatch(
       /ayrılmış bir worktree/,
     );
-    const clash = base({ id: 'J6', state: 'needs_review', workdir: '/wt/J1' });
-    clash.startedAt = '2026-12-09T10:05:00Z';
-    clash.endedAt = '2026-12-09T10:20:00Z';
-    expect(run([base(), clash])).toMatch(/aynı sırada başka işlerce kullanıldı \(J6\)/);
-    const later = { ...clash, startedAt: '2026-12-09T11:00:00Z', endedAt: '2026-12-09T11:10:00Z' };
-    expect(run([base(), later])).toBe('');
-  });
-
-  it('miras anahtar adlı seviye (toString) kritik sayılır', () => {
-    const odd = base();
-    odd.result!.review.findings = [{ severity: 'toString' }];
-    expect(run(odd)).toMatch(/'critical' seviyesinde/);
+    expect(run(base({ inputs: { targetJobId: 'J-impl' } }))).toMatch(/ayrılmış bir worktree/);
+    const impl = base({
+      id: 'J-impl',
+      role: 'implementation',
+      workdir: '/wt/J1',
+      reviewScope: null,
+    });
+    expect(run([base(), impl])).toMatch(/başka işlerce de kullanıldı \(J-impl\)/);
+    const parent = base({
+      id: 'J0',
+      state: 'failed_over',
+      result: null,
+      reviewScope: null,
+      workdir: '/wt/J1',
+    });
+    expect(run([base(), parent])).toBe('');
   });
 });

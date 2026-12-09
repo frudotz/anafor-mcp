@@ -221,6 +221,12 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
           .describe(
             'Review only: base ref of the reviewed range, e.g. origin/main. The job reviews merge-base(ref, HEAD)...HEAD of a clean workspace; required for a review used by an admin merge (#119).',
           ),
+        retry_reason: z
+          .string()
+          .optional()
+          .describe(
+            'Review only, with prior_job_ids: why an earlier review that ended without a result (cancelled, timed out, invalid output, failed) is re-run. A retry must use the same worker and the same instructions; the reason is kept in the audit log (#136).',
+          ),
         prior_job_ids: z
           .array(z.string())
           .optional()
@@ -245,6 +251,7 @@ export function createMcpServer(svc: () => AnaforService): McpServer {
             ...(a.network ? { network: true } : {}),
             ...(a.review_base ? { reviewBase: a.review_base } : {}),
             ...(a.prior_job_ids ? { priorJobIds: a.prior_job_ids } : {}),
+            ...(a.retry_reason !== undefined ? { retryReason: a.retry_reason } : {}),
           },
           newSession: a.new_session,
           targetJobId: a.target_job_id,

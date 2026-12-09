@@ -1,5 +1,6 @@
 import type { MergeFacts } from '../governance/github-verify.js';
 import { REVIEW_BASE_SAFE } from '../governance/review-scope.js';
+import { readReviewLedger } from '../governance/review-ledger.js';
 import { defaultAdapters, type AdapterRegistry } from '../adapters/registry.js';
 import { isAllowedAgyModel } from '../adapters/google.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
@@ -862,6 +863,15 @@ export class AnaforService {
         'VALIDATION_FAILED',
         'prior_job_ids yalnız inceleme işinde ve mevcut inceleme işlerinin kimlikleriyle verilir.',
       );
+    const retryReason = input.inputs?.retryReason;
+    if (
+      retryReason !== undefined &&
+      (input.role !== 'review' || !retryReason.trim() || !priorIds?.length)
+    )
+      throw new ServiceError(
+        'VALIDATION_FAILED',
+        'retry_reason yalnız prior_job_ids verilen inceleme işinde ve boş olmayan metin olarak verilir.',
+      );
 
     const jobId = newId('J');
     let workdir = root;
@@ -1646,14 +1656,24 @@ export class AnaforService {
           ),
         ],
         onGithubFacts: (f) => (facts = f),
-        reviewJobs: () => this.store.listJobs().filter((j) => j.role === 'review'),
+        jobs: () => this.store.listJobs(),
+        reviewLedger: () => readReviewLedger(this.store.paths.auditDir),
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
     // #134 M3: doğrulanan GitHub olguları denetim zincirine; kayıt bu HEAD'e bağlanır.
     if (!reasons.length && input.admin_override && facts)
-      recordMergeAuthorization(this.store.paths.auditDir, input, facts, {
-        projectId: this.store.paths.projectId,
-      });
+      recordMergeAuthorization(
+        this.store.paths.auditDir,
+        input,
+        facts,
+        { projectId: this.store.paths.projectId },
+        input.review_job_id
+          ? {
+              job_id: input.review_job_id,
+              rechecked: this.store.getJob(input.review_job_id)?.inputs.priorJobIds ?? [],
+            }
+          : undefined,
+      );
     return {
       authorized: reasons.length === 0,
       operation: input.operation,

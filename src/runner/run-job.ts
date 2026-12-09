@@ -25,6 +25,8 @@ import { nowIso } from '../core/ids.js';
 import { memoryContext } from '../core/memory-context.js';
 import { applyDepCache } from '../git/dep-cache.js';
 import { git, isGitRepo } from '../git/git.js';
+import { reviewOutcomeOf } from '../governance/operations.js';
+import { recordReviewOutcome } from '../governance/review-ledger.js';
 import {
   captureReviewScope,
   confirmReviewScope,
@@ -114,6 +116,16 @@ export async function runJob(
   mkdirSync(artifactsDir, { recursive: true });
   const eventsFile = join(artifactsDir, 'events.jsonl');
 
+  // İnceleme geçmişi (#136): başlamış her inceleme işinin sonucu zincirli denetim kaydına yazılır.
+  const ledger = () => {
+    try {
+      const j = store.mustGetJob(job.id);
+      if (j.role === 'review' && j.reviewScope)
+        recordReviewOutcome(store.paths.auditDir, store.paths.projectId, reviewOutcomeOf(j));
+    } catch (e) {
+      store.appendEvent(job.id, 'error', `review_ledger: ${(e as Error).message}`);
+    }
+  };
   // `source`: Anafor'un kendi bildiği kesinti kaynağı (#110, #122; ölçüm). İleti metnine bağlı değildir.
   const fail = (
     error: string,
@@ -123,6 +135,7 @@ export async function runJob(
     store.appendEvent(job.id, 'error', error);
     if (source) store.appendEvent(job.id, 'failure_source', source);
     tryTransition(() => store.transitionJob(job.id, to, { error, endedAt: nowIso() }));
+    ledger();
     settleTask(store, job.taskId);
     const done = store.mustGetJob(job.id);
     recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt
@@ -684,6 +697,7 @@ ${r.stderr ?? ''}`,
       );
     })(),
   });
+  ledger();
   settleTask(store, job.taskId);
   const done = store.mustGetJob(job.id);
   recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt
@@ -715,6 +729,7 @@ ${r.stderr ?? ''}`,
   function invalid(error: string): Job {
     store.appendEvent(job.id, 'error', `invalid_output: ${error}`);
     store.transitionJob(job.id, 'invalid_output', { error, endedAt: nowIso() });
+    ledger();
     settleTask(store, job.taskId);
     const done = store.mustGetJob(job.id);
     recordJobObservation(store.paths.root, done); // #110 A0, yalnız kayıt
