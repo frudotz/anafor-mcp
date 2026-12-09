@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { isProvider, PROVIDERS, type Provider } from './independence.js';
 import { appendChained } from './audit-chain.js';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { CheckpointMeta } from './checkpoint.js';
@@ -82,6 +83,10 @@ export interface AuthorizeContext {
   onGithubFacts?: (facts: MergeFacts | null) => void;
   /** Projenin TÜM işleri (her rol, her görev; #119 adım 3, #136): servis depodan verir. */
   jobs?: () => ReviewJobView[];
+  /** İşin sağlayıcısı (#137; işçi + gönderim ya da yapılandırılmış model); bilinmiyorsa null. */
+  provider?: (job: { worker: string; model?: string | null | undefined }) => Provider | null;
+  /** PR'daki commit'ler (`base..head`; test için); varsayılan yerel git. */
+  prCommits?: (base: string, head: string) => string[] | null;
   /** Zincirli denetim kaydındaki inceleme geçmişi (#136). */
   reviewLedger?: () => ReviewLedger | null;
   /** PR'ın değiştirdiği dosyalar (`base...head`; test için); varsayılan yerel git. */
@@ -492,6 +497,7 @@ export interface ReviewJobView {
   instructions?: string;
   model?: string | null;
   timeoutS?: number;
+  sessionRef?: string | null;
   /** Çalışma alanı (#136 M3): yönetici birleştirmesi için işe ayrılmış worktree gerekir. */
   workspaceMode?: string;
   workdir?: string;
@@ -603,6 +609,100 @@ export function reviewOutcomeOf(j: ReviewJobView & { instructions: string }): Re
   };
 }
 
+/**
+ * Bağımsızlık (#137): ad, sağlayıcı ve oturum. Geliştiriciler: görevin başlamış uygulama/test işleri
+ * (yöneticinin devraldığı `director` işleri dahil) ve birleştiren yönetici. İnceleyicinin sağlayıcısı
+ * hiçbirininkiyle aynı olamaz; bilinmeyen sağlayıcı reddedilir; geliştirici oturumu sürdürülemez.
+ */
+function independenceReasons(
+  job: ReviewJobView,
+  jobs: ReviewJobView[],
+  input: OperationInput,
+  ctx: AuthorizeContext,
+): string[] {
+  const r: string[] = [];
+  const mgr = ctx.policy?.admin_merge_exception?.manager_provider;
+  const managerProvider = isProvider(mgr) ? mgr : null;
+  if (!managerProvider)
+    r.push(
+      `[sağlayıcı] Yöneticinin sağlayıcısı politikada yok ya da tanınmıyor (admin_merge_exception.manager_provider: ${PROVIDERS.join(' | ')}).`,
+    );
+  if (!ctx.provider) return [...r, '[sağlayıcı] İşçi sağlayıcıları belirlenemiyor.'];
+  const devs = jobs.filter(
+    (j) =>
+      j.taskId === input.task_id &&
+      (j.role === 'implementation' || j.role === 'test') &&
+      !!j.startedAt,
+  );
+  const providerOf = (j: ReviewJobView) =>
+    j.worker === 'director' ? managerProvider : ctx.provider!(j);
+  const mine = providerOf(job);
+  if (!mine)
+    r.push(
+      `[sağlayıcı] İnceleyicinin (${job.worker}, model ${job.model ?? 'varsayılan'}) sağlayıcısı bilinmiyor; modeli bilinen bir sağlayıcıya ait olmalı.`,
+    );
+  else {
+    if (managerProvider && mine === managerProvider)
+      r.push(
+        `[sağlayıcı] İnceleyici (${job.worker}) yöneticiyle aynı sağlayıcıdan (${mine}); farklı bir sağlayıcının işçisi incelemeli.`,
+      );
+    for (const d of devs) {
+      const p = providerOf(d);
+      if (!p)
+        r.push(
+          `[sağlayıcı] Geliştirici işin (${d.id}, ${d.worker}) sağlayıcısı bilinmiyor; bağımsızlık doğrulanamıyor.`,
+        );
+      else if (p === mine)
+        r.push(
+          `[sağlayıcı] İnceleyici (${job.worker}) geliştirici işle (${d.id}, ${d.worker}) aynı sağlayıcıdan (${p}).`,
+        );
+    }
+  }
+  if (devs.some((d) => d.worker === 'director') && input.reviewer?.trim() === input.actor?.trim())
+    r.push('[devralma] Görevi devralan yönetici inceleyici olamaz.');
+  const sess = job.sessionRef ?? null;
+  const reused = sess ? devs.find((d) => d.sessionRef === sess) : undefined;
+  if (reused)
+    r.push(
+      `[oturum] İnceleme, geliştirici işin (${reused.id}) oturumunu sürdürdü; yeni oturumla inceleyin.`,
+    );
+  return r;
+}
+
+/**
+ * PR'daki her commit (taban..HEAD) bu görevde Anafor'un kabulde attığı bir commit olmalı (#137):
+ * iş commit'i ya da görev dalına birleştirme (devralma işleri dahil). Anafor dışında atılmış, dal
+ * güncellemesi ya da yeniden yazılmış commit reddedilir; kullanıcı onayı istisnası yoktur.
+ */
+function commitBindingReasons(
+  base: string,
+  head: string,
+  taskId: string,
+  ledger: ReviewLedger,
+  ctx: AuthorizeContext,
+): string[] {
+  let list: string[] | null = null;
+  if (ctx.prCommits) list = ctx.prCommits(base, head);
+  else {
+    const out = git(ctx.root, ['rev-list', `${base}..${head}`]);
+    if (out.code === 0) list = out.stdout.split(/\r?\n/).filter(Boolean);
+  }
+  if (!list) return ["[commit] PR commit'leri okunamadı; işlere bağlantı doğrulanamıyor."];
+  const bound = ledger.commits.get(taskId) ?? new Set<string>();
+  const unbound = list.map((c) => c.toLowerCase()).filter((c) => !bound.has(c));
+  if (!list.length) return ['[commit] PR’da commit yok.'];
+  return unbound.length
+    ? [
+        `[commit] PR'da bu görevin hiçbir işine bağlanmayan ${unbound.length} commit var (${unbound
+          .slice(0, 5)
+          .map((c) => c.slice(0, 12))
+          .join(
+            ', ',
+          )}); değişiklikler Anafor işleriyle (ya da devralmayla) yapılıp kabul edilmeli.`,
+      ]
+    : [];
+}
+
 /** PR'ın GitHub'daki birleştirme tabanı (`compare base...head`); okunamazsa null. */
 function githubMergeBase(gh: GhRunner, input: OperationInput): string | null {
   const repo = input.repository ?? '';
@@ -665,6 +765,7 @@ export function reviewJobReasons(
   const developers = [input.actor, ...(ctx.developers ?? [])].map(norm).filter(Boolean);
   if (developers.some((d) => worker === d || worker.startsWith(d) || d.startsWith(worker)))
     r.push('İnceleme işini yapan işçi, kodu geliştiren veya birleştiren ajandan bağımsız olmalı.');
+  r.push(...independenceReasons(job, jobs, input, ctx));
   if (norm(input.reviewer) && norm(input.reviewer) !== worker)
     r.push(`Beyan edilen inceleyici '${input.reviewer}', inceleme işinin işçisi '${job.worker}'.`);
 
@@ -721,10 +822,13 @@ export function reviewJobReasons(
           ? ctx.isAncestor(a, b)
           : git(ctx.root, ['merge-base', '--is-ancestor', a, b]).code === 0;
       if (!mb) r.push('PR birleştirme tabanı okunamadı; inceleme aralığı doğrulanamıyor.');
-      else if (base !== mb && !isAnc(base, mb))
-        r.push(
-          `İnceleme aralığı PR değişikliklerinin tamamını kapsamıyor (taban ${base.slice(0, 12)}, birleştirme tabanı ${mb.slice(0, 12)}).`,
-        );
+      else {
+        if (base !== mb && !isAnc(base, mb))
+          r.push(
+            `İnceleme aralığı PR değişikliklerinin tamamını kapsamıyor (taban ${base.slice(0, 12)}, birleştirme tabanı ${mb.slice(0, 12)}).`,
+          );
+        r.push(...commitBindingReasons(mb, head, input.task_id, ledger, ctx));
+      }
     } else r.push('İnceleme aralığının tabanı bilinmiyor; review_base ile inceleme başlatın.');
   }
 

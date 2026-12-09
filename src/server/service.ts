@@ -1,6 +1,11 @@
 import type { MergeFacts } from '../governance/github-verify.js';
 import { REVIEW_BASE_SAFE } from '../governance/review-scope.js';
-import { readReviewLedger, recordReviewOutcome } from '../governance/review-ledger.js';
+import { isProvider, type Provider, workerProvider } from '../governance/independence.js';
+import {
+  readReviewLedger,
+  recordJobCommit,
+  recordReviewOutcome,
+} from '../governance/review-ledger.js';
 import { defaultAdapters, type AdapterRegistry } from '../adapters/registry.js';
 import { isAllowedAgyModel } from '../adapters/google.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
@@ -60,7 +65,7 @@ import {
   generateScanEvidence,
   generateTestEvidence,
 } from '../governance/evidence.js';
-import { ensurePolicy } from '../governance/policy.js';
+import { ensurePolicy, loadPolicy } from '../governance/policy.js';
 import { readRegistry } from '../extensions/registry.js';
 import { resolveCapabilities, summarizeResolution } from '../extensions/capabilities.js';
 import { activeGrants, createGrant, endGrant } from '../hooks/grants.js';
@@ -472,7 +477,13 @@ export class AnaforService {
     return full ? s().windowFull(workerId, full.name, full.used_percent) : null;
   }
 
-  async route(role: Role, target: Job | null): Promise<string> {
+  /** İşin sağlayıcısı (#137): gönderim modeli, yoksa işçinin yapılandırılmış modeli. */
+  providerOf(job: { worker: string; model?: string | null | undefined }): Provider | null {
+    const cfgModel = loadConfig(this.store.paths.root).workers[job.worker]?.model;
+    return workerProvider(job.worker, job.model ?? cfgModel ?? null, null);
+  }
+
+  async route(role: Role, target: Job | null, taskId?: string): Promise<string> {
     let order = [...new Set([...(this.routing[role] ?? []), this.defaultWorker])].filter((id) =>
       this.adapters.has(id),
     );
@@ -516,6 +527,22 @@ export class AnaforService {
       );
       order = b.order;
       this.routeNotes = b.notes;
+    }
+    // #137: inceleme, görevin geliştiricilerinden ve yöneticiden farklı sağlayıcıya önce gider
+    // (kapasite yoksa sıradakine düşer; bağımsızlık birleştirme kapısında ayrıca zorunludur).
+    if (role === 'review' && taskId) {
+      const mgr = loadPolicy(this.store.paths.anaforDir)?.admin_merge_exception?.manager_provider;
+      const taken = new Set<string>(isProvider(mgr) ? [mgr] : []);
+      for (const j of this.store.listJobs({ taskId }))
+        if ((j.role === 'implementation' || j.role === 'test') && j.worker !== 'director') {
+          const p = this.providerOf(j);
+          if (p) taken.add(p);
+        }
+      const independent = (w: string) => {
+        const p = this.providerOf({ worker: w });
+        return p !== null && !taken.has(p);
+      };
+      order = [...order.filter(independent), ...order.filter((w) => !independent(w))];
     }
     const reasons: string[] = [];
     const limitSkipped: string[] = [];
@@ -713,7 +740,7 @@ export class AnaforService {
     const reviewConfig = loadConfig(this.store.paths.root).review;
     const workerId = input.worker
       ? canonicalWorkerId(input.worker)
-      : await this.route(input.role, target);
+      : await this.route(input.role, target, task.id);
     const routeNotes = this.routeNotes;
     const adapter = this.adapters.get(workerId);
     if (!adapter) {
@@ -1075,7 +1102,7 @@ export class AnaforService {
     let integration: { task_branch: string; commit: string | null } | null = null;
     if (gates.every((g) => g.ok) && job.workspaceMode === 'worktree' && job.branch) {
       try {
-        commitWorktree(
+        const jobCommit = commitWorktree(
           job.workdir,
           `${task.title}\n\nAnafor-Task: ${task.id}\nAnafor-Job: ${job.id}\nAnafor-Worker: ${job.worker}`,
         );
@@ -1093,7 +1120,18 @@ export class AnaforService {
             ? `${m.taskBranch} ← ${job.branch}`
             : s().mergeConflict(m.conflicts.join(', ')),
         });
-        if (m.merged) integration = { task_branch: m.taskBranch, commit: m.commit };
+        if (m.merged) {
+          integration = { task_branch: m.taskBranch, commit: m.commit };
+          // PR commit'leri bu kayda bağlanır (#137): Anafor dışında atılan commit yönetici
+          // birleştirmesinde reddedilir.
+          recordJobCommit(this.store.paths.auditDir, this.store.paths.projectId, {
+            task_id: task.id,
+            job_id: job.id,
+            worker: job.worker,
+            commit: jobCommit,
+            integration: m.commit,
+          });
+        }
       } catch (e) {
         gates.push({ gate: 'merge_into_task_branch', ok: false, detail: (e as Error).message });
       }
@@ -1670,6 +1708,7 @@ export class AnaforService {
         onGithubFacts: (f) => (facts = f),
         jobs: () => this.store.listJobs(),
         reviewLedger: () => readReviewLedger(this.store.paths.auditDir),
+        provider: (j) => this.providerOf(j),
         onReviewClosure: (ids) => (closing = ids),
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
