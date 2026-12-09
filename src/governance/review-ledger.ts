@@ -14,12 +14,16 @@ export interface ReviewOutcome {
   job_id: string;
   task_id: string;
   worker: string;
-  /** Bitiş durumu: needs_review (sonuçlu) ya da cancelled / timed_out / invalid_output / failed. */
+  /**
+   * Bitiş durumu: needs_review (sonuçlu) ya da cancelled / timed_out / invalid_output / failed;
+   * başlangıç kaydı olup bitiş kaydı olmayan iş `unknown` (ör. süreç öldürüldü).
+   */
   state: string;
   head: string | null;
   base: string | null;
   verified: boolean | null;
-  instructions_sha256: string;
+  /** Gönderim parmak izi: talimat, model, inceleme tabanı, dosyalar, ağ, süre sınırı (#136 M2). */
+  dispatch_sha256: string;
   prior_job_ids: string[];
   retry_reason: string | null;
   /** Çözülmemiş en yüksek seviye (0 none … 4 critical); sonuç yoksa -1. */
@@ -39,6 +43,25 @@ export interface ReviewLedger {
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 const ledgerFile = (auditDir: string) => join(auditDirFor(auditDir), 'operations.jsonl');
+
+/** İnceleme başlarken (kapsam okununca) yazılır: bitiş kaydı düşmese de iş geçmişte kalır (M3). */
+export function recordReviewStarted(
+  auditDir: string,
+  projectId: string,
+  outcome: ReviewOutcome,
+): void {
+  mkdirSync(auditDirFor(auditDir), { recursive: true });
+  appendChained(ledgerFile(auditDir), {
+    schema_version: 1,
+    kind: 'review-started',
+    project_id: projectId,
+    timestamp_utc: new Date().toISOString(),
+    ...outcome,
+    state: 'unknown',
+    rank: -1,
+    findings: [],
+  });
+}
 
 export function recordReviewOutcome(
   auditDir: string,
@@ -70,6 +93,9 @@ export function readReviewLedger(auditDir: string): ReviewLedger {
       continue;
     }
     if (r.kind === 'review-outcome' && typeof r.job_id === 'string')
+      outcomes.set(r.job_id, r as unknown as ReviewOutcome);
+    // Bitiş kaydı yoksa başlangıç kaydı geçerlidir: sonuçsuz (`unknown`) sayılır.
+    if (r.kind === 'review-started' && typeof r.job_id === 'string' && !outcomes.has(r.job_id))
       outcomes.set(r.job_id, r as unknown as ReviewOutcome);
     const review = (r.kind === 'merge-authorization' ? r.review : null) as {
       rechecked?: unknown;

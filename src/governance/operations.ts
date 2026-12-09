@@ -84,6 +84,10 @@ export interface AuthorizeContext {
   jobs?: () => ReviewJobView[];
   /** Zincirli denetim kaydındaki inceleme geçmişi (#136). */
   reviewLedger?: () => ReviewLedger | null;
+  /** PR'ın değiştirdiği dosyalar (`base...head`; test için); varsayılan yerel git. */
+  prFiles?: (base: string, head: string) => string[] | null;
+  /** Yetki verilirse bu incelemeyle kapanan önceki inceleme işleri (#136): yetki kaydına yazılır. */
+  onReviewClosure?: (ids: string[]) => void;
   /** PR birleştirme tabanı (test için); varsayılan GitHub `compare`. */
   reviewMergeBase?: (input: OperationInput) => string | null;
   /** `a`, `b`'nin atası mı (test için); varsayılan yerel git. */
@@ -486,6 +490,8 @@ export interface ReviewJobView {
   state: string;
   baseSha: string | null;
   instructions?: string;
+  model?: string | null;
+  timeoutS?: number;
   /** Çalışma alanı (#136 M3): yönetici birleştirmesi için işe ayrılmış worktree gerekir. */
   workspaceMode?: string;
   workdir?: string;
@@ -495,6 +501,10 @@ export interface ReviewJobView {
     priorJobIds?: string[] | undefined;
     targetJobId?: string | undefined;
     retryReason?: string | undefined;
+    reviewBase?: string | undefined;
+    files?: string[] | undefined;
+    refs?: string[] | undefined;
+    network?: boolean | undefined;
   } | null;
   /** İşin incelediği ağaç (#136 F1/F2): başta okunur, sonda doğrulanır. */
   reviewScope: {
@@ -520,7 +530,15 @@ const REVIEW_DONE_STATES = new Set(['needs_review', 'approved', 'merged']);
 /** Bu durumdaki inceleme işi henüz sonuç vermemiştir; birleştirme beklemelidir (#136 F4). */
 const REVIEW_ACTIVE_STATES = new Set(['queued', 'starting', 'running', 'validating']);
 /** Sonuçsuz biten inceleme: başarılı sayılmaz; yalnız aynı işçi ve talimatla yeniden denenir. */
-const REVIEW_ABANDONED_STATES = new Set(['cancelled', 'timed_out', 'invalid_output', 'failed']);
+const REVIEW_ABANDONED_STATES = new Set([
+  'cancelled',
+  'timed_out',
+  'invalid_output',
+  'failed',
+  'unknown',
+]);
+/** Bir görevde yöneticinin iptal edebileceği en fazla inceleme (#136 M2). */
+const MAX_CANCELLED_REVIEWS = 2;
 const FINDING_RANK: Record<string, number> = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
 const RANK_NAME = ['none', 'low', 'medium', 'high', 'critical'] as const;
 const FULL_SHA = /^[a-f0-9]{40}$/;
@@ -541,6 +559,25 @@ export function reviewResultRank(res: NonNullable<ReviewJobView['result']>): num
   return rank;
 }
 
+/**
+ * Gönderim parmak izi (#136 M2): yeniden deneme bununla aynı olmalı; daha zayıf model, dar dosya
+ * kümesi, farklı taban ya da kısa süre sınırıyla "daha elverişli" sonuç aranamaz.
+ */
+export function dispatchFingerprint(j: ReviewJobView & { instructions: string }): string {
+  return sha256(
+    JSON.stringify({
+      instructions: j.instructions,
+      model: j.model ?? null,
+      review_base: j.inputs?.reviewBase ?? null,
+      files: j.inputs?.files ?? [],
+      refs: j.inputs?.refs ?? [],
+      network: j.inputs?.network === true,
+      timeout_s: j.timeoutS ?? null,
+      workspace: j.workspaceMode ?? null,
+    }),
+  );
+}
+
 /** Denetim kaydına yazılacak inceleme sonucu (#136). */
 export function reviewOutcomeOf(j: ReviewJobView & { instructions: string }): ReviewOutcome {
   return {
@@ -551,7 +588,7 @@ export function reviewOutcomeOf(j: ReviewJobView & { instructions: string }): Re
     head: j.reviewScope?.head ?? null,
     base: j.reviewScope?.base ?? null,
     verified: j.reviewScope?.verified ?? null,
-    instructions_sha256: sha256(j.instructions),
+    dispatch_sha256: dispatchFingerprint(j),
     prior_job_ids: j.inputs?.priorJobIds ?? [],
     retry_reason: j.inputs?.retryReason ?? null,
     rank: j.result ? reviewResultRank(j.result) : -1,
@@ -637,7 +674,8 @@ export function reviewJobReasons(
     norm(own.head) !== norm(job.reviewScope?.head) ||
     own.verified !== (job.reviewScope?.verified ?? null) ||
     own.rank !== (res ? reviewResultRank(res) : -1) ||
-    (job.instructions !== undefined && own.instructions_sha256 !== sha256(job.instructions))
+    (job.instructions !== undefined &&
+      own.dispatch_sha256 !== dispatchFingerprint({ ...job, instructions: job.instructions }))
   )
     r.push('İnceleme işinin kaydı denetim kaydıyla uyuşmuyor.');
 
@@ -657,10 +695,6 @@ export function reviewJobReasons(
   }
 
   const head = norm(input.commit_hash);
-  // Ata ilişkisi belirlenemiyorsa (commit yerelde yok) ilişkili sayılır: kapalı başarısızlık.
-  const ancestor =
-    ctx.isAncestor ??
-    ((a: string, b: string) => git(ctx.root, ['merge-base', '--is-ancestor', a, b]).code !== 1);
   const sc = job.reviewScope;
   if (!sc) {
     r.push(
@@ -711,7 +745,8 @@ export function reviewJobReasons(
       !REVIEW_ACTIVE_STATES.has(j.state)
     )
       outcomes.set(j.id, reviewOutcomeOf({ ...j, instructions: j.instructions ?? '' }));
-  const prior = new Set(own?.prior_job_ids ?? job.inputs?.priorJobIds ?? []);
+  // Yeniden denetlenen işler denetim kaydından (veritabanı sonradan değiştirilebilir; L1).
+  const prior = new Set(own?.prior_job_ids ?? []);
 
   // F4: aynı HEAD'deki tüm incelemelerin en yüksek seviyesi (her görev).
   let computed = 0;
@@ -729,32 +764,84 @@ export function reviewJobReasons(
   if (declared && SEVERITY_RANK[declared] < computed)
     r.push(`Beyan edilen seviye '${declared}', inceleme işlerinden hesaplanan '${name}'.`);
 
+  // İlişki (#136 H1): aynı görev, ata commit (kesin) ya da bulgunun dosyasını bu PR değiştiriyor.
+  // Başka PR'ların bulguları bu birleştirmeyi engellemez ve onunla kapanmaz; kendi PR'larında açık kalır.
+  const strictAncestor = (a: string) =>
+    FULL_SHA.test(a) &&
+    FULL_SHA.test(head) &&
+    (ctx.isAncestor
+      ? ctx.isAncestor(a, head)
+      : git(ctx.root, ['merge-base', '--is-ancestor', a, head]).code === 0);
+  let prFiles: Set<string> | null | undefined;
+  const filesOfPr = () => {
+    if (prFiles !== undefined) return prFiles;
+    const b = norm(sc?.base);
+    let list: string[] | null = null;
+    if (ctx.prFiles) list = ctx.prFiles(b, head);
+    else if (FULL_SHA.test(b) && FULL_SHA.test(head)) {
+      const d = git(ctx.root, ['diff', '--name-only', `${b}...${head}`, '--']);
+      if (d.code === 0) list = d.stdout.split(/\r?\n/).filter(Boolean);
+    }
+    prFiles = list ? new Set(list.map((f) => f.replace(/\\/g, '/'))) : null;
+    return prFiles;
+  };
+  const related = (o: ReviewOutcome) =>
+    o.task_id === input.task_id ||
+    norm(o.head) === head ||
+    strictAncestor(norm(o.head)) ||
+    o.findings.some((f) => !!f.file && filesOfPr()?.has(f.file.replace(/\\/g, '/')) === true);
+
+  // Açık bulgular: politika sınırının üstündeki (en geç high) bulgular HEAD değişince kaybolmaz.
+  const carry = Math.min(SEVERITY_RANK.high, SEVERITY_RANK[maxAllowed] + 1);
+  const closing: string[] = [];
   for (const o of outcomes.values()) {
     if (o.job_id === id || ledger.closed.has(o.job_id)) continue;
-    // Açık yüksek/kritik bulgular: başka HEAD'de bildirilmiş (aynı HEAD yukarıda reddedilir).
-    if (o.rank >= SEVERITY_RANK.high && norm(o.head) !== head && !prior.has(o.job_id))
+    if (o.rank < carry || norm(o.head) === head || !related(o)) continue;
+    if (prior.has(o.job_id)) closing.push(o.job_id);
+    else
       r.push(
         `Açık '${RANK_NAME[o.rank]}' bulgu (${o.job_id}, görev ${o.task_id}); düzeltmeden sonra bu inceleme onu prior_job_ids ile yeniden denetlemeli.`,
       );
-    // Sonuçsuz biten inceleme: başarılı sayılmaz; aynı işçi ve talimatla gerekçeli yeniden deneme.
-    if (REVIEW_ABANDONED_STATES.has(o.state) && o.rank < 0) {
-      const oh = norm(o.head);
-      const related =
-        o.task_id === input.task_id ||
-        oh === head ||
-        (FULL_SHA.test(oh) && FULL_SHA.test(head) && ancestor(oh, head));
-      if (!related) continue;
-      if (!prior.has(o.job_id))
-        r.push(
-          `Sonuçsuz biten inceleme (${o.job_id}: ${o.state}) başarılı sayılmaz; aynı işçi ve talimatla yeniden çalıştırın (prior_job_ids: ${o.job_id}, retry_reason).`,
-        );
-      else if (!own || own.worker !== o.worker || own.instructions_sha256 !== o.instructions_sha256)
-        r.push(
-          `Yeniden deneme (${id}), sonuçsuz incelemeyle (${o.job_id}) aynı işçi ve aynı talimatı kullanmalı; daha elverişli sonuç için inceleyici ya da kapsam değiştirilemez.`,
-        );
-      else if (!own.retry_reason?.trim())
-        r.push(`Yeniden deneme (${id}) için gerekçe (retry_reason) zorunlu.`);
-    }
   }
+
+  // Sonuçsuz incelemeler: başarılı sayılmaz; kendi gerekçeli yeniden denemesiyle (aynı işçi, aynı
+  // gönderim parmak izi) aşılır. Yeniden deneme yetkiye esas iş olmak zorunda değildir (M1).
+  const isRetryOf = (rt: ReviewOutcome, o: ReviewOutcome) =>
+    rt.state === 'needs_review' &&
+    rt.verified === true &&
+    rt.prior_job_ids.includes(o.job_id) &&
+    rt.worker === o.worker &&
+    rt.dispatch_sha256 === o.dispatch_sha256 &&
+    !!rt.retry_reason?.trim();
+  const retried = (o: ReviewOutcome, seen = new Set<string>()): boolean =>
+    [...outcomes.values()].some((rt) => isRetryOf(rt, o)) ||
+    // Yeniden denemesi de sonuçsuz kaldıysa onun yeniden denemesi yeterlidir (zincir).
+    [...outcomes.values()].some(
+      (rt) =>
+        REVIEW_ABANDONED_STATES.has(rt.state) &&
+        rt.prior_job_ids.includes(o.job_id) &&
+        rt.worker === o.worker &&
+        rt.dispatch_sha256 === o.dispatch_sha256 &&
+        !seen.has(rt.job_id) &&
+        retried(rt, new Set([...seen, o.job_id])),
+    );
+  let cancelled = 0;
+  for (const o of outcomes.values()) {
+    if (o.job_id === id || !REVIEW_ABANDONED_STATES.has(o.state) || o.rank >= 0) continue;
+    if (ledger.closed.has(o.job_id) || !related(o)) continue;
+    if (o.state === 'cancelled' && o.task_id === input.task_id) cancelled++;
+    if (!retried(o))
+      r.push(
+        `Sonuçsuz biten inceleme (${o.job_id}: ${o.state}) başarılı sayılmaz; aynı işçi ve aynı gönderimle yeniden çalıştırın (prior_job_ids: ${o.job_id}, retry_reason).`,
+      );
+    else if (prior.has(o.job_id)) closing.push(o.job_id);
+  }
+  // Yöneticinin çalışan incelemeleri iptal edip yeniden denemesi sınırlıdır (M2): sınır aşılınca
+  // bu görev yönetici birleştirme istisnasını kullanamaz (insan incelemesiyle birleştirme açık kalır).
+  if (cancelled > MAX_CANCELLED_REVIEWS)
+    r.push(
+      `Görevde ${cancelled} inceleme iptal edildi (sınır ${MAX_CANCELLED_REVIEWS}); yönetici birleştirme istisnası bu görevde kullanılamaz, insan incelemesiyle birleştirin.`,
+    );
+  if (!r.length) ctx.onReviewClosure?.(closing);
   return r;
 }

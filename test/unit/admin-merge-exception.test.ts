@@ -352,6 +352,7 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     jobs: ReviewJobView | null | ReviewJobView[],
     over: Partial<OperationInput> = {},
     ctxOver: Partial<AuthorizeContext> = {},
+    maxAllowed: 'none' | 'low' | 'medium' = 'medium',
   ) => {
     const list = jobs === null ? [] : Array.isArray(jobs) ? jobs : [jobs];
     return reviewJobReasons(
@@ -377,9 +378,10 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
         reviewLedger: () => ledgerFor(list),
         reviewMergeBase: () => BASE,
         isAncestor: () => false,
+        prFiles: () => ['src/a.ts'],
         ...ctxOver,
       },
-      'medium',
+      maxAllowed,
     ).join(' ');
   };
 
@@ -504,7 +506,7 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     // Veritabanındaki sonuç sonradan yumuşatıldı: kayıtta kritik, veritabanında düşük.
     const softened = ledgerOf([outcome(base(), { rank: 4 })]);
     expect(run(base(), {}, { reviewLedger: () => softened })).toMatch(/uyuşmuyor/);
-    const otherInstr = ledgerOf([outcome(base(), { instructions_sha256: 'x' })]);
+    const otherInstr = ledgerOf([outcome(base(), { dispatch_sha256: 'x' })]);
     expect(run(base(), {}, { reviewLedger: () => otherInstr })).toMatch(/uyuşmuyor/);
     // Veritabanından silinen kritik inceleme kayıtta durur.
     const gone = outcome(high('J0', { reviewScope: { ...SCOPE, head: OLD } }, 'critical'));
@@ -514,14 +516,21 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
   });
 
   // Açık yüksek/kritik bulgular: iptal, zaman aşımı, yeni görev ya da yeni PR ile kaybolmaz.
-  it('açık yüksek bulgu her görevde ve her HEAD’de taşınır; yalnız düzeltme sonrası yeniden denetimle kapanır', () => {
+  it('açık yüksek bulgu aynı görevde, ata commit’te ve aynı dosyayı değiştiren yeni PR’da taşınır', () => {
     const old = high('J0', { reviewScope: { ...SCOPE, head: OLD } });
     expect(run([base(), old])).toMatch(/Açık 'high' bulgu \(J0, görev t1\)/);
-    // Yeni görev, ilgisiz HEAD (yeni PR): yine açık.
+    // Yeni görev ve yeni PR (ata değil) ama bulgunun dosyasını değiştiriyor: yine açık.
     const foreign = high('J0', { taskId: 't-yeni-pr', reviewScope: { ...SCOPE, head: OLD } });
+    foreign.result!.review.findings = [{ severity: 'high', title: 'açık', file: 'src/a.ts' }];
     expect(run([base(), foreign])).toMatch(/Açık 'high' bulgu \(J0, görev t-yeni-pr\)/);
-    // Bu inceleme düzeltme sonrası HEAD'de yeniden denetledi: kapanır.
-    expect(run([base({ inputs: { priorJobIds: ['J0'] } }), foreign])).toBe('');
+    // Ata commit: dosya bilinmese de açık.
+    const anc = high('J0', { taskId: 't-eski', reviewScope: { ...SCOPE, head: OLD } });
+    expect(run([base(), anc], {}, { isAncestor: (a) => a === OLD })).toMatch(/\(J0/);
+    // Bu inceleme düzeltme sonrası HEAD'de yeniden denetledi: kapanır ve kapanış bildirilir.
+    let closed: string[] = [];
+    const recheck = base({ inputs: { priorJobIds: ['J0'] } });
+    expect(run([recheck, foreign], {}, { onReviewClosure: (ids) => (closed = ids) })).toBe('');
+    expect(closed).toEqual(['J0']);
     // Önceki bir yetkide kapatılmış: açık değil.
     expect(
       run(
@@ -530,6 +539,35 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
         { reviewLedger: () => ledgerOf([outcome(base()), outcome(old)], ['J0']) },
       ),
     ).toBe('');
+  });
+
+  // H1 (4. tur): başka PR'ın bulgusu bu birleştirmeyi engellemez ve onunla kapanmaz.
+  it('ilgisiz PR’ın açık bulgusu ne engeller ne de bu birleştirmeyle kapanır', () => {
+    const other = high(
+      'J0',
+      { taskId: 't-başka-pr', reviewScope: { ...SCOPE, head: OLD } },
+      'critical',
+    );
+    other.result!.review.findings = [{ severity: 'critical', title: 'x', file: 'src/b.ts' }];
+    expect(run([base(), other])).toBe('');
+    let closed: string[] = ['?'];
+    const lists = base({ inputs: { priorJobIds: ['J0'] } });
+    expect(run([lists, other], {}, { onReviewClosure: (ids) => (closed = ids) })).toBe('');
+    expect(closed).toEqual([]);
+  });
+
+  it('politika sınırının üstündeki orta bulgu da taşınır (low politika)', () => {
+    const med = high('J0', { reviewScope: { ...SCOPE, head: OLD } }, 'medium');
+    expect(run([base(), med], {}, {}, 'low')).toMatch(/Açık 'medium' bulgu \(J0/);
+    expect(run([base(), med], {}, {}, 'medium')).toBe('');
+  });
+
+  // L1: yeniden denetlenen işler denetim kaydından okunur; veritabanı sonradan değiştirilemez.
+  it('veritabanına sonradan eklenen prior_job_ids bulguyu kapatmaz', () => {
+    const old = high('J0', { reviewScope: { ...SCOPE, head: OLD } });
+    const edited = base({ inputs: { priorJobIds: ['J0'] } });
+    const ledger = ledgerOf([outcome(base()), outcome(old)]);
+    expect(run([edited, old], {}, { reviewLedger: () => ledger })).toMatch(/uyuşmuyor|Açık 'high'/);
   });
 
   it('başka bir incelemenin ya da aynı HEAD’deki yeniden denetimin bulguyu kapatması yetmez', () => {
@@ -545,7 +583,7 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
   });
 
   // Sonuçsuz incelemeler: başarılı sayılmaz, kalıcı engel de değildir; güvenli yeniden deneme.
-  it('sonuçsuz biten inceleme yalnız aynı işçi ve talimatla, gerekçeli yeniden denemeyle aşılır', () => {
+  it('sonuçsuz biten inceleme yalnız aynı işçi ve gönderimle, gerekçeli yeniden denemeyle aşılır', () => {
     for (const state of ['cancelled', 'timed_out', 'invalid_output', 'failed']) {
       const lost = base({ id: 'J4', state, result: null });
       expect(run([base(), lost])).toMatch(new RegExp(`J4: ${state}`));
@@ -554,17 +592,71 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     const retry = (over: Partial<ReviewJobView> = {}) =>
       base({ inputs: { priorJobIds: ['J4'], retryReason: 'kullanım limiti yenilendi' }, ...over });
     expect(run([retry(), lost])).toBe('');
-    // Daha elverişli inceleyici ya da daraltılmış talimat: ret.
+    // Daha elverişli sonuç için inceleyici, talimat, model ya da süre değiştirilemez.
     expect(run([retry({ worker: 'antigravity' }), lost], { reviewer: 'antigravity' })).toMatch(
-      /aynı işçi ve aynı talimatı/,
+      /J4: timed_out/,
     );
-    expect(run([retry({ instructions: 'yalnız README.md' }), lost])).toMatch(
-      /aynı işçi ve aynı talimatı/,
-    );
-    expect(run([base({ inputs: { priorJobIds: ['J4'] } }), lost])).toMatch(/retry_reason/);
+    expect(run([retry({ instructions: 'yalnız README.md' }), lost])).toMatch(/J4: timed_out/);
+    expect(run([retry({ model: 'daha-zayıf' }), lost])).toMatch(/J4: timed_out/);
+    expect(run([retry({ timeoutS: 10 }), lost])).toMatch(/J4: timed_out/);
+    expect(run([base({ inputs: { priorJobIds: ['J4'] } }), lost])).toMatch(/J4: timed_out/);
   });
 
-  it('ilgisiz sonuçsuz inceleme engellemez; ata ilişkisi belirlenemezse ilgili sayılır', () => {
+  // M1 (4. tur): her sonuçsuz inceleme kendi yeniden denemesiyle aşılır; kalıcı engel yok.
+  it('farklı işçilerin sonuçsuz incelemeleri ayrı yeniden denemelerle aşılır', () => {
+    const lostA = base({ id: 'J4', worker: 'codex', state: 'timed_out', result: null });
+    const lostB = base({ id: 'J5', worker: 'gemini', state: 'cancelled', result: null });
+    const retryA = base({
+      id: 'J6',
+      worker: 'codex',
+      inputs: { priorJobIds: ['J4'], retryReason: 'limit yenilendi' },
+    });
+    const retryB = base({
+      id: 'J7',
+      worker: 'gemini',
+      inputs: { priorJobIds: ['J5'], retryReason: 'yanlış iptal' },
+    });
+    const cited = base({ worker: 'antigravity' });
+    const opts = { reviewer: 'antigravity' };
+    expect(run([cited, lostA, lostB], opts)).toMatch(/J4: timed_out.*J5: cancelled/);
+    expect(run([cited, lostA, lostB, retryA], opts)).toMatch(/J5: cancelled/);
+    expect(run([cited, lostA, lostB, retryA, retryB], opts)).toBe('');
+    // Yeniden denemenin kendisi de sonuçsuz kaldıysa onun yeniden denemesi zinciri kapatır.
+    const lostRetry = base({
+      id: 'J6',
+      worker: 'codex',
+      state: 'timed_out',
+      result: null,
+      inputs: { priorJobIds: ['J4'], retryReason: 'limit' },
+    });
+    const retry2 = base({
+      id: 'J8',
+      worker: 'codex',
+      inputs: { priorJobIds: ['J6'], retryReason: 'limit yine' },
+    });
+    expect(run([cited, lostA, lostRetry], opts)).toMatch(/J4: timed_out/);
+    expect(run([cited, lostA, lostRetry, retry2], opts)).toBe('');
+  });
+
+  // M2 (4. tur): seçici iptal sınırlı; aşılırsa yalnız yönetici istisnası kapanır.
+  it('görevde ikiden fazla iptal edilen inceleme yönetici istisnasını kapatır', () => {
+    const jobs: ReviewJobView[] = [base()];
+    for (const n of [1, 2, 3]) {
+      jobs.push(base({ id: `C${n}`, state: 'cancelled', result: null }));
+      jobs.push(base({ id: `R${n}`, inputs: { priorJobIds: [`C${n}`], retryReason: 'yeniden' } }));
+    }
+    expect(run(jobs.slice(0, 5))).toBe('');
+    expect(run(jobs)).toMatch(/3 inceleme iptal edildi \(sınır 2\)/);
+  });
+
+  // M3 (4. tur): bitiş kaydı düşmeden öldürülen inceleme geçmişte sonuçsuz kalır.
+  it('yalnız başlangıç kaydı olan inceleme sonuçsuz sayılır; veritabanından silinse de', () => {
+    const started = outcome(base({ id: 'J4' }), { state: 'unknown', rank: -1, findings: [] });
+    const ledger = ledgerOf([outcome(base()), started]);
+    expect(run([base()], {}, { reviewLedger: () => ledger })).toMatch(/J4: unknown/);
+  });
+
+  it('ilgisiz sonuçsuz inceleme engellemez; ata ilişkisi kesin değilse ilgili sayılmaz', () => {
     const elsewhere = base({
       id: 'J4',
       taskId: 't-başka',
@@ -574,8 +666,7 @@ describe('inceleme bir Anafor inceleme işinden gelir (#119 adım 3, #136)', () 
     });
     expect(run([base(), elsewhere])).toBe('');
     expect(run([base(), elsewhere], {}, { isAncestor: () => true })).toMatch(/J4: cancelled/);
-    // Varsayılan git denetimi: commit yerelde yoksa kapalı başarısızlık (ilgili).
-    expect(run([base(), elsewhere], {}, { isAncestor: undefined })).toMatch(/J4: cancelled/);
+    expect(run([base(), elsewhere], {}, { isAncestor: undefined })).toBe('');
   });
 
   it('denetim kaydına düşmemiş (çöken) sonuçsuz inceleme de sayılır', () => {

@@ -1,6 +1,6 @@
 import type { MergeFacts } from '../governance/github-verify.js';
 import { REVIEW_BASE_SAFE } from '../governance/review-scope.js';
-import { readReviewLedger } from '../governance/review-ledger.js';
+import { readReviewLedger, recordReviewOutcome } from '../governance/review-ledger.js';
 import { defaultAdapters, type AdapterRegistry } from '../adapters/registry.js';
 import { isAllowedAgyModel } from '../adapters/google.js';
 import type { Finding, ReviewLevel, Role, WorkerResultV1 } from '../contracts/worker-result.js';
@@ -50,6 +50,7 @@ import {
   authorizeOperation,
   recordMergeAuthorization,
   recordOperation,
+  reviewOutcomeOf,
   type OperationInput,
   type RecordInput,
 } from '../governance/operations.js';
@@ -1588,6 +1589,16 @@ export class AnaforService {
           }),
         );
         this.guard(() => this.store.appendEvent(j.id, 'failure_source', 'environment'));
+        // Yetim inceleme de geçmişe sonuçsuz olarak yazılır (#136 M3).
+        const done = this.store.getJob(j.id);
+        if (done?.role === 'review' && done.reviewScope)
+          this.guard(() =>
+            recordReviewOutcome(
+              this.store.paths.auditDir,
+              this.store.paths.projectId,
+              reviewOutcomeOf(done),
+            ),
+          );
         this.settleTask(j.taskId);
         notes.push(`${j.id} → failed (orphaned)`);
       }
@@ -1639,6 +1650,7 @@ export class AnaforService {
       .listJobs({ taskId: input.task_id })
       .filter((j) => j.role === 'implementation' && j.endedAt);
     let facts: MergeFacts | null = null;
+    let closing: string[] = [];
     reasons.push(
       ...authorizeOperation(input, {
         root: this.store.paths.root,
@@ -1658,6 +1670,7 @@ export class AnaforService {
         onGithubFacts: (f) => (facts = f),
         jobs: () => this.store.listJobs(),
         reviewLedger: () => readReviewLedger(this.store.paths.auditDir),
+        onReviewClosure: (ids) => (closing = ids),
       }).filter((r) => !(cp === null && r.startsWith('Önce checkpoint'))),
     );
     // #134 M3: doğrulanan GitHub olguları denetim zincirine; kayıt bu HEAD'e bağlanır.
@@ -1667,12 +1680,7 @@ export class AnaforService {
         input,
         facts,
         { projectId: this.store.paths.projectId },
-        input.review_job_id
-          ? {
-              job_id: input.review_job_id,
-              rechecked: this.store.getJob(input.review_job_id)?.inputs.priorJobIds ?? [],
-            }
-          : undefined,
+        input.review_job_id ? { job_id: input.review_job_id, rechecked: closing } : undefined,
       );
     return {
       authorized: reasons.length === 0,

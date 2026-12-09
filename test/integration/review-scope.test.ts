@@ -265,7 +265,8 @@ describe('inceleme işi kapsamı servis üzerinden (#136)', () => {
     await svc.jobWait([slow.job_id], 30);
     for (
       let i = 0;
-      i < 100 && !readReviewLedger(store.paths.auditDir).outcomes.has(slow.job_id);
+      i < 100 &&
+      readReviewLedger(store.paths.auditDir).outcomes.get(slow.job_id)?.state !== 'cancelled';
       i++
     )
       await new Promise((r) => setTimeout(r, 50));
@@ -275,9 +276,13 @@ describe('inceleme işi kapsamı servis üzerinden (#136)', () => {
       state: 'needs_review',
       head: shas.head,
       worker: 'fake',
-      instructions_sha256: sha256('[fake:ok]'),
     });
     expect(ledger.outcomes.get(slow.job_id)).toMatchObject({ state: 'cancelled', rank: -1 });
+    expect(ledger.outcomes.get(done.job_id)?.dispatch_sha256).toMatch(/^[0-9a-f]{64}$/);
+    // Her inceleme başlarken de kayda geçer (bitiş kaydı düşmese de geçmişte kalır).
+    const file = readFileSync(join(store.paths.auditDir, 'operations.jsonl'), 'utf8');
+    expect(file).toContain(`"kind":"review-started"`);
+    expect(sha256('x')).toHaveLength(64);
   });
 
   it('retry_reason yalnız prior_job_ids verilen inceleme işinde', async () => {

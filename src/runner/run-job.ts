@@ -26,7 +26,7 @@ import { memoryContext } from '../core/memory-context.js';
 import { applyDepCache } from '../git/dep-cache.js';
 import { git, isGitRepo } from '../git/git.js';
 import { reviewOutcomeOf } from '../governance/operations.js';
-import { recordReviewOutcome } from '../governance/review-ledger.js';
+import { recordReviewOutcome, recordReviewStarted } from '../governance/review-ledger.js';
 import {
   captureReviewScope,
   confirmReviewScope,
@@ -340,6 +340,16 @@ ${r.stderr ?? ''}`,
     const target = job.inputs.targetJobId ? store.getJob(job.inputs.targetJobId) : null;
     reviewScope = captureReviewScope(job.workdir, job.inputs.reviewBase, target?.baseSha ?? null);
     store.patchJob(job.id, { reviewScope });
+    // Başlangıç kaydı (#136 M3): süreç bitiş kaydından önce ölse de inceleme geçmişte kalır.
+    try {
+      recordReviewStarted(
+        store.paths.auditDir,
+        store.paths.projectId,
+        reviewOutcomeOf(store.mustGetJob(job.id)),
+      );
+    } catch (e) {
+      return fail(`review_ledger: ${(e as Error).message}`, 'failed', 'environment');
+    }
     store.appendEvent(
       job.id,
       'review_scope',
